@@ -1,7 +1,7 @@
 {
   "_comment": "网页端路由表（四端共用的导航契约）。只能加、不能悄悄删改：改路由会动到这里，请确认陪玩端 / 客服端没有依赖老路径。",
-  "_exportedAt": "2026-10-08",
-  "count": 90,
+  "_exportedAt": "2026-11-23",
+  "count": 94,
   "routes": [
     {
       "path": "/",
@@ -29,6 +29,13 @@
       "kind": "redirect",
       "component": null,
       "redirectTo": "/admin/client-management?tab=version",
+      "hasErrorElement": false
+    },
+    {
+      "path": "/admin/anomaly",
+      "kind": "page",
+      "component": "AnomalyPage",
+      "redirectTo": null,
       "hasErrorElement": false
     },
     {
@@ -193,6 +200,13 @@
       "hasErrorElement": false
     },
     {
+      "path": "/admin/mini-shop",
+      "kind": "page",
+      "component": "MiniShopPage",
+      "redirectTo": null,
+      "hasErrorElement": false
+    },
+    {
       "path": "/admin/order-review",
       "kind": "page",
       "component": "OrderReviewPage",
@@ -277,9 +291,23 @@
       "hasErrorElement": false
     },
     {
+      "path": "/admin/traffic-account-settings",
+      "kind": "page",
+      "component": "TrafficAccountSettingsPage",
+      "redirectTo": null,
+      "hasErrorElement": false
+    },
+    {
       "path": "/admin/traffic-accounts",
       "kind": "page",
       "component": "TrafficAccountPage",
+      "redirectTo": null,
+      "hasErrorElement": false
+    },
+    {
+      "path": "/admin/traffic-overview",
+      "kind": "page",
+      "component": "TrafficAccountOverviewPage",
       "redirectTo": null,
       "hasErrorElement": false
     },
@@ -531,28 +559,28 @@
     {
       "path": "/owner/customer-board",
       "kind": "page",
-      "component": "CustomerBoardPage",
+      "component": "LegacyOwnerRedirect",
       "redirectTo": null,
       "hasErrorElement": false
     },
     {
       "path": "/owner/customers",
       "kind": "page",
-      "component": "CustomersPage",
+      "component": "LegacyOwnerRedirect",
       "redirectTo": null,
       "hasErrorElement": false
     },
     {
       "path": "/owner/customers/:id",
       "kind": "page",
-      "component": "CustomerDetailPage",
+      "component": "LegacyOwnerRedirect",
       "redirectTo": null,
       "hasErrorElement": false
     },
     {
       "path": "/owner/employees",
       "kind": "page",
-      "component": "EmployeesPage",
+      "component": "LegacyOwnerRedirect",
       "redirectTo": null,
       "hasErrorElement": false
     },
@@ -566,28 +594,28 @@
     {
       "path": "/owner/order-review",
       "kind": "page",
-      "component": "OrderReviewPage",
+      "component": "LegacyOwnerRedirect",
       "redirectTo": null,
       "hasErrorElement": false
     },
     {
       "path": "/owner/orders",
       "kind": "page",
-      "component": "OrdersPage",
+      "component": "LegacyOwnerRedirect",
       "redirectTo": null,
       "hasErrorElement": false
     },
     {
       "path": "/owner/review",
       "kind": "page",
-      "component": "ReviewPage",
+      "component": "LegacyOwnerRedirect",
       "redirectTo": null,
       "hasErrorElement": false
     },
     {
       "path": "/owner/settings",
       "kind": "page",
-      "component": "SettingsPage",
+      "component": "LegacyOwnerRedirect",
       "redirectTo": null,
       "hasErrorElement": false
     },
@@ -601,7 +629,7 @@
     {
       "path": "/owner/work-wechats",
       "kind": "page",
-      "component": "WorkWechatPage",
+      "component": "LegacyOwnerRedirect",
       "redirectTo": null,
       "hasErrorElement": false
     },
@@ -614,9 +642,9 @@
     },
     {
       "path": "/profile-setup",
-      "kind": "page",
-      "component": "ProfileSetupPage",
-      "redirectTo": null,
+      "kind": "redirect",
+      "component": null,
+      "redirectTo": "/profile",
       "hasErrorElement": true
     },
     {
@@ -628,9 +656,9 @@
     },
     {
       "path": "/ui-kit",
-      "kind": "page",
-      "component": "UiKitPage",
-      "redirectTo": null,
+      "kind": "redirect",
+      "component": null,
+      "redirectTo": "/login",
       "hasErrorElement": true
     }
   ]

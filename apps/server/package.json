@@ -10,6 +10,8 @@
     "start:prod": "node dist/main",
     "db:migrate": "prisma migrate dev",
     "db:seed": "prisma db seed",
+    "db:seed:mini": "ts-node prisma/seed-mini.ts",
+    "db:generate:mini": "prisma generate --schema prisma/mini/schema.prisma",
     "db:studio": "prisma studio",
     "test": "vitest run",
     "test:watch": "vitest",

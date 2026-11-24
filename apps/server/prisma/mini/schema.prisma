@@ -1,0 +1,204 @@
+// 小程序（C 端）独立 Prisma schema —— 只包含 6 张小程序表
+//
+// 为什么单独一份：
+// 生产服务器上的主 schema.prisma 当时正处于别人未提交的重构中间态（tsc 报 4 个错），
+// 直接改主 schema + 重新 generate 会把他们的半成品带进生产。所以小程序这 6 张表
+// 单独生成一个 client（输出到 apps/server/generated/mini-client），与主 client 完全隔离，
+// 互不影响；主 client 一个字节都不用重生成。
+//
+// 用法（本地）：
+//   pnpm exec prisma generate --schema prisma/mini/schema.prisma
+// 生成的 client 会 import 到 src/miniapp/mini-prisma.service.ts 里。
+
+generator client {
+  provider      = "prisma-client-js"
+  output        = "../../generated/mini-client"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// 小程序客户档案：一个微信 openid 一行
+model MiniAppUser {
+  id          String    @id @default(uuid())
+  openid      String    @unique
+  unionid     String?
+  nickname    String?
+  avatarUrl   String?
+  phone       String?
+  lastLoginAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  orders    MiniOrder[]
+  favorites MiniFavorite[]
+  reviews   MiniReview[]
+  refunds   MiniRefund[]
+  complaints MiniComplaint[]
+
+  @@index([lastLoginAt])
+}
+
+/// 小程序配置（公告 / banner / 客服微信号等），key-value，值为 JSON
+model MiniConfig {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+/// 对外售卖的商品（护航 / 陪练 / 组队 / 教学 …）
+model MiniProduct {
+  id                 Int      @id @default(autoincrement())
+  gameKey            String
+  gameTitle          String
+  categoryKey        String
+  categoryTitle      String
+  title              String
+  describe           String   @default("")
+  priceCents         Int
+  originalPriceCents Int      @default(0)
+  tag                String?
+  coverColor         Int      @default(1)
+  /// 封面图地址（/uploads/... 或完整 URL），为空时前端用 coverColor 渐变占位
+  coverUrl           String?
+  /// 详情轮播图地址数组（最多 6 张）
+  images             Json?
+  contents           String?
+  saleCount          Int      @default(0)
+  sortOrder          Int      @default(0)
+  enabled            Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  skus      MiniProductSku[]
+  orders    MiniOrder[]
+  favorites MiniFavorite[]
+  reviews   MiniReview[]
+
+  @@index([gameKey, categoryKey, enabled])
+  @@index([sortOrder])
+}
+
+/// 商品规格（时长 / 档位）
+model MiniProductSku {
+  id                 Int          @id @default(autoincrement())
+  productId          Int
+  product            MiniProduct  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  name               String
+  durationMin        Int          @default(60)
+  priceCents         Int
+  originalPriceCents Int          @default(0)
+  desc               String?
+  sortOrder          Int          @default(0)
+  enabled            Boolean      @default(true)
+  createdAt          DateTime     @default(now())
+
+  orders MiniOrder[]
+
+  @@index([productId, sortOrder])
+}
+
+/// 客户收藏
+model MiniFavorite {
+  id        String       @id @default(uuid())
+  userId    String
+  user      MiniAppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId Int
+  product   MiniProduct  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdAt DateTime     @default(now())
+
+  @@unique([userId, productId])
+  @@index([userId])
+}
+
+/// 小程序订单（客户侧）
+model MiniOrder {
+  id              Int             @id @default(autoincrement())
+  no              String          @unique
+  userId          String
+  user            MiniAppUser     @relation(fields: [userId], references: [id])
+  productId       Int
+  product         MiniProduct     @relation(fields: [productId], references: [id])
+  skuId           Int
+  sku             MiniProductSku  @relation(fields: [skuId], references: [id])
+
+  productTitle    String
+  skuName         String
+  count           Int             @default(1)
+  unitPriceCents  Int
+  totalCents      Int
+  status          String          @default("PENDING_PAY")
+  payExpireAt     DateTime?
+  paidAt          DateTime?
+  wxTransactionId String?
+  remark          String?
+  internalOrderId String?
+
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([userId, status])
+  @@index([status, payExpireAt])
+  refunds    MiniRefund[]
+  review     MiniReview?
+}
+
+/// 客户评价（一单一条，订单完成后可评）
+model MiniReview {
+  id        Int          @id @default(autoincrement())
+  orderId   Int          @unique
+  order     MiniOrder    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  userId    String
+  user      MiniAppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId Int
+  product   MiniProduct  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  rating    Int
+  content   String?
+  createdAt DateTime     @default(now())
+
+  @@index([productId, createdAt])
+  @@index([userId, createdAt])
+}
+
+/// 退款申请（客户提交，后台审核）
+/// status: PENDING | APPROVED | REJECTED
+model MiniRefund {
+  id          Int        @id @default(autoincrement())
+  orderId     Int
+  order       MiniOrder  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  userId      String
+  user        MiniAppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reason      String
+  description String?
+  amountCents Int
+  status      String     @default("PENDING")
+  reply       String?
+  handledAt   DateTime?
+  createdAt   DateTime   @default(now())
+
+  @@index([status, createdAt])
+  @@index([orderId])
+}
+
+/// 投诉（可针对订单，也可针对平台）
+/// status: PENDING | HANDLED | CLOSED
+model MiniComplaint {
+  id        Int          @id @default(autoincrement())
+  orderId   Int?
+  user      MiniAppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  type      String
+  content   String
+  contact   String?
+  status    String       @default("PENDING")
+  reply     String?
+  handledAt DateTime?
+  createdAt DateTime     @default(now())
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+}

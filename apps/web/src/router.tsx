@@ -97,8 +97,12 @@ const CompanionPoolPage = lazy(() => import('./pages/OrderPoolPage'));
 // 不在这里各占一条懒加载。
 const ClientManagementPage = lazy(() => import('./pages/admin/ClientManagementPage'));
 const PayrollPage = lazy(() => import('./pages/admin/PayrollPage'));
+// 小程序商城（顾客端价目表 / 订单 / 首页配置），只有老板和店长菜单里挂。
+const MiniShopPage = lazy(() => import('./pages/admin/MiniShopPage'));
 const TrafficAccountPage = lazy(() => import('./pages/admin/TrafficAccountPage'));
 const TrafficAccountOverviewPage = lazy(() => import('./pages/admin/TrafficAccountOverviewPage'));
+const TrafficAccountSettingsPage = lazy(() => import('./pages/admin/TrafficAccountSettingsPage'));
+const AnomalyPage = lazy(() => import('./pages/admin/AnomalyPage'));
 const EmployeesPage = lazy(() => import('./pages/owner/EmployeesPage'));
 const StudiosPage = lazy(() => import('./pages/owner/StudiosPage'));
 const BridgePage = lazy(() => import('./pages/BridgePage'));
@@ -434,6 +438,11 @@ export const router = createBrowserRouter([
         element: page(<PayrollPage />),
       },
       {
+        // 小程序商城：价目表 / 小程序订单 / 首页配置三个页签（老板 2026-11-23）
+        path: 'admin/mini-shop',
+        element: page(<MiniShopPage />),
+      },
+      {
         // 「利润分成」页 2026-09-22 合并进「设置 → 系统配置 → 利润分成（分账规则）」，
         // 老书签/老链接照旧能用，直接落到那一页。
         path: 'admin/profit-split',
@@ -442,6 +451,14 @@ export const router = createBrowserRouter([
       {
         path: 'admin/traffic-accounts',
         element: page(<TrafficAccountPage />),
+      },
+      {
+        path: 'admin/traffic-account-settings',
+        element: page(<TrafficAccountSettingsPage />),
+      },
+      {
+        path: 'admin/anomaly',
+        element: page(<AnomalyPage />),
       },
       {
         path: 'admin/traffic-overview',
@@ -557,3 +574,4 @@ export const router = createBrowserRouter([
     ],
   },
 ]);
+

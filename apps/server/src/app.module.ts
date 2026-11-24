@@ -29,6 +29,7 @@ import { RedisModule } from './redis/redis.module';
 import { LoggerMiddleware } from './common/logger.middleware';
 import { ContentCheckModule } from './content-check/content-check.module';
 import { TodosModule } from './todos/todos.module';
+import { MiniappModule } from './miniapp/miniapp.module';
 
 @Module({
   imports: [
@@ -79,6 +80,7 @@ import { TodosModule } from './todos/todos.module';
     BattleScreenshotsModule,
     ContentCheckModule,
     TodosModule,
+    MiniappModule,
   ],
   providers: [
     {

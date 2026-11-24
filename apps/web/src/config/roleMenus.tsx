@@ -153,6 +153,8 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
         { key: '/admin/dispatch', label: '派单工作台' },
         { key: '/admin/orders', label: '全部订单' },
         { key: '/admin/order-review', label: '成交核对' },
+        { key: '/admin/settings?tab=dispatch-timing', label: '派单等待设置' },
+        { key: '/admin/settings?tab=excellence', label: '评分与名额' },
       ],
     },
     {
@@ -181,6 +183,9 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
         group('owner-group-attendance', '考勤与工资', [
           { key: '/admin/attendance', label: '陪玩/客服/店长考勤管理' },
           { key: '/admin/payroll', label: '店长/客服工资规则' },
+          { key: '/admin/settings?tab=attendance', label: '考勤设置' },
+          { key: '/admin/settings?tab=capture', label: '截图设置' },
+          { key: '/admin/settings?tab=service-kill', label: '弹窗/杀进程设置' },
         ]),
       ],
     },
@@ -191,14 +196,24 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
         { key: '/owner/bridges', label: '工作室桥接' },
         { key: '/owner/authorizations', label: '客户端授权' },
         { key: '/admin/traffic-accounts', label: '工作室账号' },
+        { key: '/admin/traffic-account-settings', label: '工作室账号设置' },
+        { key: '/admin/anomaly', label: '陪玩异常' },
         { key: '/content-check', label: 'AI运营辅助' },
         { key: '/admin/client-management', label: '客户端与设备' },
+        // 小程序商城挂在「工作室管理」里：老板 / 店长的经营页面，不单开一级菜单
+        // （左侧导航最多两级、一级菜单 7 组的约定见 roleMenus.test.ts）。
+        { key: '/admin/mini-shop', label: '小程序商城' },
+        { key: '/admin/settings?tab=studio', label: '门店基础设置' },
+        { key: '/admin/settings?tab=notification', label: '通知设置' },
       ],
     },
     {
       key: 'owner-finance', icon: IconRevenue, label: '财务',
       children: [
         { key: '/admin/profit-calendar', label: '财务中心' },
+        { key: '/admin/settings?tab=revenue', label: '业绩与价格设置' },
+        { key: '/admin/settings?tab=payment', label: '利润分成设置' },
+        { key: '/admin/settings?tab=game-break-even', label: '游戏盈亏设置' },
         { key: '/admin/finance/expenses', label: '陪玩审核 + 支取' },
         { key: '/admin/finance/reconciliation', label: '应报 vs 实报' },
         { key: '/admin/companion-wallet-calendar', label: '报账与支取日历' },
@@ -234,6 +249,8 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
         { key: '/admin/dispatch', label: '派单工作台' },
         { key: '/admin/orders', label: '全部订单' },
         { key: '/admin/order-review', label: '成交核对' },
+        { key: '/admin/settings?tab=dispatch-timing', label: '派单等待设置' },
+        { key: '/admin/settings?tab=excellence', label: '评分与名额' },
       ],
     },
     {
@@ -259,6 +276,9 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
         group('admin-group-attendance', '考勤与工资', [
           { key: '/admin/attendance', label: '陪玩/客服/店长考勤管理' },
           { key: '/admin/payroll', label: '店长/客服工资规则' },
+          { key: '/admin/settings?tab=attendance', label: '考勤设置' },
+          { key: '/admin/settings?tab=capture', label: '截图设置' },
+          { key: '/admin/settings?tab=service-kill', label: '弹窗/杀进程设置' },
         ]),
       ],
     },
@@ -267,14 +287,22 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
       children: [
         { key: '/owner/bridges', label: '工作室桥接' },
         { key: '/admin/traffic-accounts', label: '工作室账号' },
+        { key: '/admin/traffic-account-settings', label: '工作室账号设置' },
+        { key: '/admin/anomaly', label: '陪玩异常' },
         { key: '/content-check', label: 'AI运营辅助' },
         { key: '/admin/client-management', label: '客户端与设备' },
+        { key: '/admin/mini-shop', label: '小程序商城' },
+        { key: '/admin/settings?tab=studio', label: '门店基础设置' },
+        { key: '/admin/settings?tab=notification', label: '通知设置' },
       ],
     },
     {
       key: 'admin-finance', icon: IconRevenue, label: '财务',
       children: [
         { key: '/admin/profit-calendar', label: '财务中心' },
+        { key: '/admin/settings?tab=revenue', label: '业绩与价格设置' },
+        { key: '/admin/settings?tab=payment', label: '利润分成设置' },
+        { key: '/admin/settings?tab=game-break-even', label: '游戏盈亏设置' },
         { key: '/admin/finance/expenses', label: '陪玩审核 + 支取' },
         { key: '/admin/finance/reconciliation', label: '应报 vs 实报' },
         { key: '/admin/companion-wallet-calendar', label: '报账与支取日历' },
@@ -488,3 +516,4 @@ const rolePage = (role: string | undefined, module: string): string => ROLE_PAGE
 // AppLayout 真正要用的就这几样（图标只导出它在别处直接渲染的那三个）。
 export { roleMenus, roleLabels, menuBadgeLabel, decorateMenu, makeTitlesClickable, rolePage, IconLogout, IconFold, IconUnfold };
 export type { MenuItemDef };
+

@@ -235,3 +235,6 @@ _ops_scripts/
 !scripts/_shot_seed_owner.js
 !scripts/_shot_pages.mjs
 !scripts/_ui_audit.mjs
+
+# 小程序独立 Prisma client 生成产物（pnpm db:generate:mini 会重新生成）
+apps/server/generated/

@@ -196,7 +196,9 @@ describe('左侧导航菜单（roleMenus）', () => {
         '工作台', '订单管理', '客户管理', '团队管理', '工作室管理', '财务', '设置',
       ]);
     }
-    expect(topLabels(UserRole.CS)).toEqual(['工作台', '订单管理', '客户管理', '运营', '财务', '设置']);
+    // 客服端第五组和老板 / 店长同名（30ae4f05「客服菜单对齐团队管理结构」起就叫「工作室管理」，
+    // 并且多出了「团队管理」这一组；这里原来还写着旧的 6 组 / 「运营」，导致这条断言一直是红的）。
+    expect(topLabels(UserRole.CS)).toEqual(['工作台', '订单管理', '客户管理', '团队管理', '工作室管理', '财务', '设置']);
     expect(topLabels(UserRole.COMPANION)).toEqual(['工作台', '订单管理', '客户管理', '财务', '设置']);
     // 老板端有「店长列表」（团队管理里），店长端没有
     const leavesOf = (role: UserRole) => flatten(roleMenus[role]).filter((x) => x.leaf).map((x) => x.key);
