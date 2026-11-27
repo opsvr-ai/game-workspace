@@ -19,6 +19,7 @@ import { MiniCatalogService } from './miniapp-catalog.service';
 import { MiniOrderService } from './miniapp-order.service';
 import { MiniUserService } from './miniapp-user.service';
 import { MiniP2Service } from './miniapp-p2.service';
+import { MiniCouponService } from './miniapp-coupon.service';
 import {
   MiniComplaintDto,
   MiniCreateOrderDto,
@@ -42,6 +43,7 @@ export class MiniappController {
     private readonly orders: MiniOrderService,
     private readonly users: MiniUserService,
     private readonly p2: MiniP2Service,
+    private readonly coupons: MiniCouponService,
   ) {}
 
   /* ---------------- 登录 ---------------- */
@@ -198,5 +200,24 @@ export class MiniappController {
   @UseGuards(MiniAuthGuard)
   async myComplaints(@Req() req: any): Promise<ApiResponse<unknown>> {
     return { code: 200, message: 'ok', data: await this.p2.myComplaints(req.miniUser.id) };
+  }
+  /* ---------------- 优惠券 ---------------- */
+
+  @Get('coupons')
+  @UseGuards(MiniAuthGuard)
+  async couponCenter(@Req() req: any): Promise<ApiResponse<unknown>> {
+    return { code: 200, message: 'ok', data: await this.coupons.center(req.miniUser.id) };
+  }
+
+  @Post('coupons/:id/claim')
+  @UseGuards(MiniAuthGuard)
+  async claimCoupon(@Param('id', ParseIntPipe) id: number, @Req() req: any): Promise<ApiResponse<unknown>> {
+    return { code: 201, message: '领取成功', data: await this.coupons.claim(req.miniUser.id, id) };
+  }
+
+  @Get('my-coupons')
+  @UseGuards(MiniAuthGuard)
+  async myCoupons(@Query('status') status: string, @Req() req: any): Promise<ApiResponse<unknown>> {
+    return { code: 200, message: 'ok', data: await this.coupons.myCoupons(req.miniUser.id, status) };
   }
 }

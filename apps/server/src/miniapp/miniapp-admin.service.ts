@@ -499,4 +499,95 @@ export class MiniAdminService {
         .slice(0, 5),
     };
   }
+  /* ---------------------------- 优惠券管理 ---------------------------- */
+
+  async listCoupons() {
+    const rows = await this.prisma.miniCoupon.findMany({ orderBy: [{ sortOrder: 'asc' }, { id: 'desc' }] });
+    return rows.map((c) => ({
+      id: c.id,
+      title: c.title,
+      type: c.type,
+      amountCents: c.amountCents,
+      amount: yuan(c.amountCents),
+      percentOff: c.percentOff,
+      minAmountCents: c.minAmountCents,
+      minAmount: yuan(c.minAmountCents),
+      totalQty: c.totalQty,
+      claimedQty: c.claimedQty,
+      perUserLimit: c.perUserLimit,
+      validFrom: formatDateTime(c.validFrom),
+      validTo: formatDateTime(c.validTo),
+      enabled: c.enabled,
+      sortOrder: c.sortOrder,
+    }));
+  }
+
+  async createCoupon(body: any) {
+    const coupon = await this.prisma.miniCoupon.create({ data: this.normalizeCoupon(body, true) });
+    return { id: coupon.id };
+  }
+
+  async updateCoupon(id: number, body: any) {
+    const exist = await this.prisma.miniCoupon.findUnique({ where: { id } });
+    if (!exist) throw new NotFoundException('优惠券不存在');
+    await this.prisma.miniCoupon.update({ where: { id }, data: this.normalizeCoupon(body, false) });
+    return { id };
+  }
+
+  async removeCoupon(id: number) {
+    const exist = await this.prisma.miniCoupon.findUnique({ where: { id } });
+    if (!exist) throw new NotFoundException('优惠券不存在');
+    await this.prisma.miniCoupon.update({ where: { id }, data: { enabled: false } });
+    return { ok: true };
+  }
+
+  async listUserCoupons(query: { couponId?: string; status?: string; page?: string }) {
+    const page = Math.max(1, Number(query.page) || 1);
+    const where: any = {};
+    if (query.couponId) where.couponId = Number(query.couponId);
+    if (query.status && query.status !== 'ALL') where.status = query.status;
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.miniUserCoupon.count({ where }),
+      this.prisma.miniUserCoupon.findMany({
+        where,
+        orderBy: { claimedAt: 'desc' },
+        skip: (page - 1) * 20,
+        take: 20,
+        include: { coupon: { select: { title: true } }, user: { select: { nickname: true } } },
+      }),
+    ]);
+    return {
+      items: rows.map((r: any) => ({
+        id: r.id,
+        coupon_id: r.couponId,
+        title: r.coupon?.title || '',
+        customer_nickname: r.user?.nickname || '',
+        status: r.status,
+        order_id: r.orderId || '',
+        claimed_at: formatDateTime(r.claimedAt),
+        used_at: r.usedAt ? formatDateTime(r.usedAt) : '',
+      })),
+      total,
+      page,
+    };
+  }
+
+  private normalizeCoupon(body: any, requireCore: boolean) {
+    const data: any = {};
+    if (body.title !== undefined || requireCore) {
+      if (!body.title) throw new BadRequestException('缺少优惠券名称');
+      data.title = String(body.title).slice(0, 30);
+    }
+    if (body.type !== undefined) data.type = String(body.type).toUpperCase() === 'PERCENT' ? 'PERCENT' : 'AMOUNT';
+    if (body.amountCents !== undefined) data.amountCents = Math.max(0, Number(body.amountCents) || 0);
+    if (body.percentOff !== undefined) data.percentOff = Math.min(100, Math.max(0, Number(body.percentOff) || 0));
+    if (body.minAmountCents !== undefined) data.minAmountCents = Math.max(0, Number(body.minAmountCents) || 0);
+    if (body.totalQty !== undefined) data.totalQty = Math.max(0, Number(body.totalQty) || 0);
+    if (body.perUserLimit !== undefined) data.perUserLimit = Math.max(1, Number(body.perUserLimit) || 1);
+    if (body.validFrom !== undefined) data.validFrom = body.validFrom ? new Date(body.validFrom) : null;
+    if (body.validTo !== undefined) data.validTo = body.validTo ? new Date(body.validTo) : null;
+    if (body.enabled !== undefined) data.enabled = !!body.enabled;
+    if (body.sortOrder !== undefined) data.sortOrder = Number(body.sortOrder) || 0;
+    return data;
+  }
 }

@@ -8,6 +8,7 @@ import {
 import { MiniPrismaService } from './mini-prisma.service';
 import { MiniCreateOrderDto } from './dto/miniapp.dto';
 import { MiniInternalService } from './miniapp-internal.service';
+import { MiniCouponService } from './miniapp-coupon.service';
 import {
   MINI_ORDER_STATUS_TEXT,
   MINI_PAY_TTL_MINUTES,
@@ -29,6 +30,7 @@ export class MiniOrderService {
   constructor(
     private readonly prisma: MiniPrismaService,
     private readonly internal: MiniInternalService,
+    private readonly coupons: MiniCouponService,
   ) {}
 
   async create(userId: string, dto: MiniCreateOrderDto) {
@@ -43,7 +45,17 @@ export class MiniOrderService {
     if (!sku) throw new BadRequestException('规格不存在或已下架');
 
     const count = Math.max(1, Math.min(10, Number(dto.count) || 1));
-    const totalCents = sku.priceCents * count;
+    const grossCents = sku.priceCents * count;
+
+    // 优惠券：金额由服务端算，客户端只传券 id
+    let discountCents = 0;
+    let userCouponId: number | null = null;
+    if (dto.user_coupon_id) {
+      const calc = await this.coupons.calcAndValidate(userId, Number(dto.user_coupon_id), grossCents);
+      discountCents = calc.discountCents;
+      userCouponId = calc.userCouponId;
+    }
+    const totalCents = grossCents - discountCents;
     const payExpireAt = new Date(Date.now() + MINI_PAY_TTL_MINUTES * 60 * 1000);
 
     const order = await this.createWithUniqueNo({
@@ -55,6 +67,8 @@ export class MiniOrderService {
       count,
       unitPriceCents: sku.priceCents,
       totalCents,
+      discountCents,
+      userCouponId,
       remark: dto.remark || null,
       payExpireAt,
     });
@@ -64,6 +78,8 @@ export class MiniOrderService {
       no: order.no,
       total: yuan(order.totalCents),
       totalCents: order.totalCents,
+      discount: yuan(order.discountCents || 0),
+      discountCents: order.discountCents || 0,
       status: order.status,
       pay_expire_at: formatDateTime(order.payExpireAt),
     };
@@ -176,6 +192,9 @@ export class MiniOrderService {
         data: { status: 'PAID', paidAt: new Date(), wxTransactionId: `dev_${order.no}` },
       });
       // 付成功就推进内部派单池（失败不影响支付结果，后台有手动补推入口）
+      if (order.userCouponId) {
+        await this.coupons.markUsed(order.userCouponId, order.id);
+      }
       await this.internal.push(order.id).catch(() => undefined);
       return {
         payParams: {
@@ -217,6 +236,8 @@ export class MiniOrderService {
       unit_priceCents: o.unitPriceCents,
       total: yuan(o.totalCents),
       totalCents: o.totalCents,
+      discount: yuan(o.discountCents || 0),
+      discountCents: o.discountCents || 0,
       created_at: formatDateTime(o.createdAt),
       pay_expire_at: formatDateTime(o.payExpireAt),
       paid_at: formatDateTime(o.paidAt),

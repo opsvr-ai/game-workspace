@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   Col,
+  DatePicker,
   Divider,
   Drawer,
   Empty,
@@ -35,6 +36,7 @@ import {
   SaveOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
+import dayjs, { type Dayjs } from 'dayjs';
 import PageHeader from '../../components/PageHeader';
 import StatCard from '../../components/StatCard';
 import { message } from '../../utils/feedback';
@@ -47,6 +49,9 @@ import {
   type MiniComplaintPage,
   type MiniComplaintResolveStatus,
   type MiniComplaintStatus,
+  type MiniCoupon,
+  type MiniCouponPayload,
+  type MiniCouponType,
   type MiniGameKey,
   type MiniHomeConfig,
   type MiniOrder,
@@ -62,10 +67,14 @@ import {
   type MiniReview,
   type MiniStats,
   type MiniStatsTopProduct,
+  type MiniUserCoupon,
+  type MiniUserCouponPage,
+  type MiniUserCouponStatus,
 } from '../../api/miniAdmin';
 import { BG, BORDER, BRAND, MODULE_TINTS, SEMANTIC, TEXT } from '../../styles/tokens';
 
 const { Text } = Typography;
+const { RangePicker } = DatePicker;
 
 /**
  * 小程序商城（老板 / 店长后台）。
@@ -76,7 +85,8 @@ const { Text } = Typography;
  *   ② 小程序订单：按状态筛、按**允许的迁移**改状态；
  *   ③ 首页配置：公告、客服微信、轮播 banner、热门搜索词；
  *   ④ P2：客户提的退款 / 投诉在这里处理，评价按商品查；
- *   ⑤ 数据看板：今日 / 近 N 天的单量与成交额、每日趋势、热销 Top 5。
+ *   ⑤ 优惠券：券模板的新建 / 编辑 / 停用，以及每张券的领取记录；
+ *   ⑥ 数据看板：今日 / 近 N 天的单量与成交额、每日趋势、热销 Top 5。
  *
  * 接口全是 `/api/mini-admin/*`，员工登录态，服务端只放 OWNER / ADMIN。
  */
@@ -117,6 +127,10 @@ const apiErrorText = (error: unknown, fallback: string): string => {
   if (Array.isArray(text) && text.length > 0) return text.map(String).join('；');
   return fallback;
 };
+
+/** antd 表单校验失败抛的是 { errorFields }：这不是接口错误，输入框下面已经有红字了，别再弹一条 */
+const isFieldError = (error: unknown): boolean =>
+  !!error && typeof error === 'object' && 'errorFields' in error;
 
 /**
  * 封面色号 1-6 → 渐变色块。
@@ -2247,6 +2261,597 @@ const ReviewPanel: React.FC = () => {
   );
 };
 
+/* ────────────────────────────── 优惠券 ────────────────────────────── */
+
+/**
+ * 优惠券模板管理。
+ *
+ * 两套「金额口径」别弄混：
+ *   - 页面上全部按**元**输入，提交时 ×100 变**分**（后端只认分）；
+ *   - 折扣券不存「折」，存的是**减免百分比** percentOff：填 10 = 减 10% = 打 9 折，
+ *     展示时再反算成「打 X 折」，输入框旁边一定写清楚，不然十个有九个填反。
+ */
+const COUPON_TYPE_OPTIONS: { value: MiniCouponType; label: string }[] = [
+  { value: 'AMOUNT', label: '立减金额' },
+  { value: 'PERCENT', label: '折扣' },
+];
+
+const COUPON_TYPE_TEXT: Record<MiniCouponType, string> = {
+  AMOUNT: '立减',
+  PERCENT: '折扣',
+};
+
+const USER_COUPON_STATUS_OPTIONS: { value: 'ALL' | MiniUserCouponStatus; label: string }[] = [
+  { value: 'ALL', label: '全部状态' },
+  { value: 'UNUSED', label: '未使用' },
+  { value: 'USED', label: '已使用' },
+  { value: 'EXPIRED', label: '已过期' },
+];
+
+const USER_COUPON_STATUS_TEXT: Record<MiniUserCouponStatus, string> = {
+  UNUSED: '未使用',
+  USED: '已使用',
+  EXPIRED: '已过期',
+};
+
+const USER_COUPON_STATUS_COLOR: Record<MiniUserCouponStatus, string> = {
+  UNUSED: 'blue',
+  USED: 'success',
+  EXPIRED: 'default',
+};
+
+/** 领取记录和退款 / 投诉一样：后端固定每页 20 条 */
+const COUPON_RECORD_PAGE_SIZE = 20;
+
+/** 后端的 validFrom / validTo 是 'YYYY-MM-DD HH:mm' 本地串，空串 = 永久；两边都有才当成一段有效期 */
+const couponRangeOf = (coupon: MiniCoupon): [Dayjs, Dayjs] | null =>
+  coupon.validFrom && coupon.validTo
+    ? [dayjs(coupon.validFrom), dayjs(coupon.validTo)]
+    : null;
+
+/** 减免百分比 → 「打 X 折」：percentOff=10 → 9 折；33 → 6.7 折 */
+const couponDiscountText = (percentOff: number): string => {
+  const percent = Math.min(99, Math.max(0, Math.round(Number(percentOff) || 0)));
+  return `打 ${Number(((100 - percent) / 10).toFixed(1))} 折`;
+};
+
+interface CouponFormValues {
+  title: string;
+  type: MiniCouponType;
+  /** 立减金额（元），只有 AMOUNT 用 */
+  amountYuan: number;
+  /** 减免百分比（10 = 打 9 折），只有 PERCENT 用 */
+  percentOff: number;
+  /** 使用门槛（元，0 = 无门槛） */
+  minAmountYuan: number;
+  /** 发放总量，0 = 不限 */
+  totalQty: number;
+  perUserLimit: number;
+  sortOrder: number;
+  /** 有效期，空 = 永久（RangePicker 点「清除」时给的是 null，读取时按空处理） */
+  validRange?: [Dayjs, Dayjs];
+  enabled: boolean;
+}
+
+const couponToForm = (coupon?: MiniCoupon | null): CouponFormValues => ({
+  title: coupon?.title || '',
+  type: coupon?.type === 'PERCENT' ? 'PERCENT' : 'AMOUNT',
+  amountYuan: centsToYuan(coupon?.amountCents),
+  percentOff: Math.round(Number(coupon?.percentOff) || 0),
+  minAmountYuan: centsToYuan(coupon?.minAmountCents),
+  totalQty: Number(coupon?.totalQty) || 0,
+  perUserLimit: Number(coupon?.perUserLimit) || 1,
+  sortOrder: Number(coupon?.sortOrder) || 0,
+  validRange: coupon ? couponRangeOf(coupon) || undefined : undefined,
+  enabled: coupon?.enabled !== false,
+});
+
+/** 表单（元）→ 提交 body（分 + ISO 时间）。当前类型用不到的那个金额字段一律归 0，别把上次填的残留带过去 */
+const formToCouponPayload = (values: CouponFormValues): MiniCouponPayload => {
+  const type: MiniCouponType = values.type === 'PERCENT' ? 'PERCENT' : 'AMOUNT';
+  const range = values.validRange;
+  return {
+    title: (values.title || '').trim(),
+    type,
+    amountCents: type === 'AMOUNT' ? yuanToCents(values.amountYuan) : 0,
+    percentOff: type === 'PERCENT' ? Math.round(Number(values.percentOff) || 0) : 0,
+    minAmountCents: yuanToCents(values.minAmountYuan),
+    totalQty: Math.max(0, Math.round(Number(values.totalQty) || 0)),
+    perUserLimit: Math.max(1, Math.round(Number(values.perUserLimit) || 1)),
+    // 只选日期不选时间：生效日从当天 00:00 起算，结束日算到 23:59:59，最后一天也能用
+    validFrom: range?.[0] ? range[0].startOf('day').toISOString() : null,
+    validTo: range?.[1] ? range[1].endOf('day').toISOString() : null,
+    enabled: values.enabled !== false,
+    sortOrder: Math.round(Number(values.sortOrder) || 0),
+  };
+};
+
+const CouponPanel: React.FC = () => {
+  const [rows, setRows] = useState<MiniCoupon[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<MiniCoupon | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [form] = Form.useForm<CouponFormValues>();
+
+  // 「领取记录」抽屉：target = 哪张券；分页 / 状态筛在抽屉里各自维护
+  const [recordTarget, setRecordTarget] = useState<MiniCoupon | null>(null);
+  const [records, setRecords] = useState<MiniUserCoupon[]>([]);
+  const [recordTotal, setRecordTotal] = useState(0);
+  const [recordPage, setRecordPage] = useState(1);
+  const [recordStatus, setRecordStatus] = useState<'ALL' | MiniUserCouponStatus>('ALL');
+  const [recordLoading, setRecordLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await miniAdminApi.listCoupons();
+      setRows(data.data || []);
+    } catch (error) {
+      message.error(apiErrorText(error, '加载优惠券失败'));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // 打开弹窗时回填：新建给默认值，编辑把分换成元、'YYYY-MM-DD HH:mm' 转成 RangePicker 的值
+  useEffect(() => {
+    if (!open) return;
+    form.resetFields();
+    form.setFieldsValue(couponToForm(editing));
+  }, [open, editing, form]);
+
+  const openCreate = () => {
+    setEditing(null);
+    setOpen(true);
+  };
+
+  const openEdit = (coupon: MiniCoupon) => {
+    setEditing(coupon);
+    setOpen(true);
+  };
+
+  const save = async () => {
+    try {
+      const values = await form.validateFields();
+      setSaving(true);
+      const payload = formToCouponPayload(values);
+      if (editing) {
+        await miniAdminApi.updateCoupon(editing.id, payload);
+        message.success('优惠券已保存');
+      } else {
+        await miniAdminApi.createCoupon(payload);
+        message.success('优惠券已创建');
+      }
+      setOpen(false);
+      setEditing(null);
+      await load();
+    } catch (error) {
+      if (isFieldError(error)) return;
+      message.error(apiErrorText(error, '保存优惠券失败'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const disable = async (coupon: MiniCoupon) => {
+    try {
+      await miniAdminApi.removeCoupon(coupon.id);
+      message.success(`「${coupon.title}」已停用`);
+      await load();
+    } catch (error) {
+      message.error(apiErrorText(error, '停用优惠券失败'));
+    }
+  };
+
+  const loadRecords = useCallback(async () => {
+    if (!recordTarget) return;
+    setRecordLoading(true);
+    try {
+      const { data } = await miniAdminApi.listUserCoupons({
+        couponId: recordTarget.id,
+        status: recordStatus === 'ALL' ? undefined : recordStatus,
+        page: recordPage,
+      });
+      const result: MiniUserCouponPage = data.data || { items: [], total: 0, page: recordPage };
+      const items = result.items || [];
+      setRecords(items);
+      setRecordTotal(result.total || 0);
+      // 筛完某一页空掉时退回上一页，别让人盯着一片空白
+      if (items.length === 0 && recordPage > 1) setRecordPage(recordPage - 1);
+    } catch (error) {
+      message.error(apiErrorText(error, '加载领取记录失败'));
+    } finally {
+      setRecordLoading(false);
+    }
+  }, [recordTarget, recordStatus, recordPage]);
+
+  useEffect(() => {
+    void loadRecords();
+  }, [loadRecords]);
+
+  const openRecords = (coupon: MiniCoupon) => {
+    // 先清掉上一张券的记录，避免加载新券时闪一下别人的数据
+    setRecords([]);
+    setRecordTotal(0);
+    setRecordTarget(coupon);
+    setRecordPage(1);
+    setRecordStatus('ALL');
+  };
+
+  const columns = [
+    {
+      title: '券名',
+      dataIndex: 'title',
+      width: 220,
+      render: (title: string) => <EllipsisText value={title} strong maxWidth={200} />,
+    },
+    {
+      title: '类型',
+      dataIndex: 'type',
+      width: 90,
+      render: (type: MiniCouponType) => (
+        <Tag color={type === 'PERCENT' ? 'purple' : 'blue'}>{COUPON_TYPE_TEXT[type] || type}</Tag>
+      ),
+    },
+    {
+      title: '面额 / 折扣',
+      key: 'value',
+      width: 130,
+      render: (_: unknown, row: MiniCoupon) =>
+        row.type === 'PERCENT' ? (
+          <div>
+            <Text strong style={{ color: SEMANTIC.danger }}>
+              {couponDiscountText(row.percentOff)}
+            </Text>
+            <Text type="secondary" style={{ display: 'block', fontSize: 12 }}>
+              减 {row.percentOff}%
+            </Text>
+          </div>
+        ) : (
+          <Text strong style={{ color: SEMANTIC.danger }}>
+            {money(row.amount)}
+          </Text>
+        ),
+    },
+    {
+      title: '门槛',
+      dataIndex: 'minAmount',
+      width: 120,
+      render: (value: number) =>
+        value > 0 ? `满 ${money(value)}` : <Text type="secondary">无门槛</Text>,
+    },
+    {
+      title: '已领 / 总量',
+      key: 'qty',
+      width: 110,
+      render: (_: unknown, row: MiniCoupon) => (
+        <span>
+          {row.claimedQty} / {row.totalQty === 0 ? <Text type="secondary">不限</Text> : row.totalQty}
+        </span>
+      ),
+    },
+    {
+      title: '每人限领',
+      dataIndex: 'perUserLimit',
+      width: 90,
+      render: (value: number) => `${Number(value) || 1} 张`,
+    },
+    {
+      title: '有效期',
+      key: 'validity',
+      width: 180,
+      render: (_: unknown, row: MiniCoupon) =>
+        row.validFrom && row.validTo ? (
+          <div style={{ fontSize: 12 }}>
+            <div>{row.validFrom}</div>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              至 {row.validTo}
+            </Text>
+          </div>
+        ) : (
+          <Text type="secondary">永久有效</Text>
+        ),
+    },
+    {
+      title: '状态',
+      dataIndex: 'enabled',
+      width: 90,
+      render: (enabled: boolean) =>
+        enabled ? <Tag color="success">启用</Tag> : <Tag>停用</Tag>,
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 220,
+      render: (_: unknown, row: MiniCoupon) => (
+        <Space size={2}>
+          <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(row)}>
+            编辑
+          </Button>
+          <Button size="small" type="text" onClick={() => openRecords(row)}>
+            领取记录
+          </Button>
+          {row.enabled ? (
+            <Popconfirm
+              title="停用后小程序里就领不到这张券了，已经领到的不受影响。确认停用？"
+              okText="停用"
+              cancelText="取消"
+              onConfirm={() => disable(row)}
+            >
+              <Button size="small" danger type="text">
+                停用
+              </Button>
+            </Popconfirm>
+          ) : (
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              已停用
+            </Text>
+          )}
+        </Space>
+      ),
+    },
+  ];
+
+  const recordColumns = [
+    {
+      title: '券名',
+      dataIndex: 'title',
+      width: 200,
+      render: (title: string) => <EllipsisText value={title} strong maxWidth={180} />,
+    },
+    {
+      title: '客户昵称',
+      dataIndex: 'customer_nickname',
+      width: 140,
+      render: (nickname: string) => nickname || <Text type="secondary">—</Text>,
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 100,
+      render: (value: MiniUserCouponStatus) => (
+        <Tag color={USER_COUPON_STATUS_COLOR[value] || 'default'}>
+          {USER_COUPON_STATUS_TEXT[value] || value}
+        </Tag>
+      ),
+    },
+    {
+      title: '下单号',
+      dataIndex: 'order_id',
+      width: 160,
+      render: (orderId: number | '') =>
+        orderId ? (
+          <Text copyable={{ text: String(orderId) }}>#{orderId}</Text>
+        ) : (
+          <Text type="secondary">—</Text>
+        ),
+    },
+    { title: '领取时间', dataIndex: 'claimed_at', width: 150 },
+    {
+      title: '使用时间',
+      dataIndex: 'used_at',
+      width: 150,
+      render: (usedAt: string) => usedAt || <Text type="secondary">—</Text>,
+    },
+  ];
+
+  return (
+    <Card
+      size="small"
+      title="优惠券"
+      extra={
+        <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+          新建优惠券
+        </Button>
+      }
+    >
+      <Space wrap style={{ marginBottom: 12 }}>
+        <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
+          刷新
+        </Button>
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          金额按「元」填，提交自动换算成分；折扣填的是「减免百分比」（填 10 = 打 9 折）。
+          停用只是不再发新券，客户已经领到的还能继续用。
+        </Text>
+      </Space>
+
+      <Table
+        rowKey="id"
+        size="small"
+        loading={loading}
+        dataSource={rows}
+        columns={columns}
+        scroll={{ x: 'max-content' }}
+        pagination={{
+          pageSize: 20,
+          showTotal: (count) => `共 ${count} 张券`,
+        }}
+        locale={{
+          emptyText: (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="还没有优惠券，点右上角「新建优惠券」"
+            />
+          ),
+        }}
+      />
+
+      <Modal
+        open={open}
+        width={640}
+        title={editing ? `编辑优惠券 · ${editing.title}` : '新建优惠券'}
+        okText="保存"
+        cancelText="取消"
+        confirmLoading={saving}
+        onOk={save}
+        onCancel={() => setOpen(false)}
+      >
+        <Form form={form} layout="vertical" requiredMark="optional">
+          <Form.Item
+            name="title"
+            label="券名"
+            rules={[{ required: true, message: '请填写优惠券名称' }]}
+          >
+            <Input maxLength={30} showCount placeholder="如：新客立减 10 元" />
+          </Form.Item>
+
+          <Form.Item name="type" label="类型">
+            <Radio.Group options={COUPON_TYPE_OPTIONS} optionType="button" buttonStyle="solid" />
+          </Form.Item>
+
+          {/* 立减 / 折扣二选一：切换类型时只渲染对应的那个输入框，另一个值留在表单里但提交时归 0 */}
+          <Form.Item noStyle shouldUpdate={(prev, cur) => prev.type !== cur.type}>
+            {({ getFieldValue }) =>
+              getFieldValue('type') === 'PERCENT' ? (
+                <Form.Item
+                  name="percentOff"
+                  label="折扣百分比（填 10 = 打 9 折，即减 10%）"
+                  rules={[
+                    { required: true, message: '请填写折扣百分比' },
+                    {
+                      validator: async (_: unknown, value: number) => {
+                        const percent = Number(value);
+                        if (!(percent >= 0 && percent <= 99)) {
+                          throw new Error('折扣百分比需在 0~99 之间（填 10 = 打 9 折）');
+                        }
+                      },
+                    },
+                  ]}
+                >
+                  <InputNumber
+                    min={0}
+                    max={99}
+                    precision={0}
+                    suffix="%"
+                    style={{ width: '100%' }}
+                  />
+                </Form.Item>
+              ) : (
+                <Form.Item
+                  name="amountYuan"
+                  label="立减金额（元）"
+                  rules={[
+                    { required: true, message: '请填写立减金额' },
+                    {
+                      validator: async (_: unknown, value: number) => {
+                        if (!(Number(value) > 0)) throw new Error('立减金额必须大于 0');
+                      },
+                    },
+                  ]}
+                >
+                  <InputNumber min={0} precision={2} prefix="¥" style={{ width: '100%' }} />
+                </Form.Item>
+              )
+            }
+          </Form.Item>
+
+          <Row gutter={12}>
+            <Col span={8}>
+              <Form.Item
+                name="minAmountYuan"
+                label="使用门槛（元，0 = 无门槛）"
+                rules={[
+                  {
+                    validator: async (_: unknown, value: number) => {
+                      if (!(Number(value) >= 0)) throw new Error('使用门槛不能小于 0');
+                    },
+                  },
+                ]}
+              >
+                <InputNumber min={0} precision={2} prefix="¥" style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="totalQty" label="发放总量（0 = 不限）">
+                <InputNumber min={0} precision={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="perUserLimit" label="每人限领">
+                <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Row gutter={12}>
+            <Col span={16}>
+              <Form.Item name="validRange" label="有效期（留空 = 永久有效）">
+                <RangePicker
+                  style={{ width: '100%' }}
+                  allowClear
+                  placeholder={['开始日期', '结束日期']}
+                />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="sortOrder" label="排序（越小越靠前）">
+                <InputNumber min={0} precision={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Form.Item name="enabled" label="启用" valuePropName="checked">
+            <Switch checkedChildren="启用" unCheckedChildren="停用" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Drawer
+        width={760}
+        open={!!recordTarget}
+        onClose={() => setRecordTarget(null)}
+        title={recordTarget ? `领取记录 · ${recordTarget.title}` : '领取记录'}
+      >
+        <Space wrap style={{ marginBottom: 12 }}>
+          <Select
+            value={recordStatus}
+            style={{ width: 140 }}
+            onChange={(value: 'ALL' | MiniUserCouponStatus) => {
+              setRecordStatus(value);
+              setRecordPage(1);
+            }}
+            options={USER_COUPON_STATUS_OPTIONS}
+          />
+          <Button icon={<ReloadOutlined />} loading={recordLoading} onClick={() => void loadRecords()}>
+            刷新
+          </Button>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            按领取时间倒序，每页 {COUPON_RECORD_PAGE_SIZE} 条
+          </Text>
+        </Space>
+
+        <Table
+          rowKey="id"
+          size="small"
+          loading={recordLoading}
+          dataSource={records}
+          columns={recordColumns}
+          scroll={{ x: 'max-content' }}
+          pagination={{
+            current: recordPage,
+            pageSize: COUPON_RECORD_PAGE_SIZE,
+            total: recordTotal,
+            showSizeChanger: false,
+            showTotal: (count) => `共 ${count} 条领取记录`,
+            onChange: (nextPage) => setRecordPage(nextPage),
+          }}
+          locale={{
+            emptyText: (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有人领这张券" />
+            ),
+          }}
+        />
+      </Drawer>
+    </Card>
+  );
+};
+
 /* ────────────────────────────── 数据看板 ────────────────────────────── */
 
 /** 看板可选天数（后端支持 1-90，这里只给常用的三档） */
@@ -2481,7 +3086,7 @@ const MiniShopPage: React.FC = () => {
     <div>
       <PageHeader
         title="小程序商城"
-        subtitle="小程序（顾客端）的价目表、订单、退款 / 投诉 / 评价、首页配置与数据看板都在这一页；金额按「元」填，系统自动换算成分"
+        subtitle="小程序（顾客端）的价目表、订单、退款 / 投诉 / 评价、优惠券、首页配置与数据看板都在这一页；金额按「元」填，系统自动换算成分"
       />
       <Tabs
         activeKey={tab}
@@ -2493,6 +3098,7 @@ const MiniShopPage: React.FC = () => {
           { key: 'complaints', label: '投诉', children: <ComplaintPanel /> },
           { key: 'reviews', label: '评价', children: <ReviewPanel /> },
           { key: 'home', label: '首页配置', children: <HomeConfigPanel /> },
+          { key: 'coupons', label: '优惠券', children: <CouponPanel /> },
           { key: 'dashboard', label: '数据看板', children: <DashboardPanel /> },
         ]}
       />

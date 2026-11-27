@@ -29,6 +29,12 @@ export class MiniCreateOrderDto {
   @IsString()
   @MaxLength(100, { message: '备注最多 100 字' })
   remark?: string;
+
+  /** 使用的用户优惠券 id（可选） */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  user_coupon_id?: number;
 }
 
 /** 修改个人资料 */

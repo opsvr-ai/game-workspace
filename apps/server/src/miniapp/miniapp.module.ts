@@ -11,6 +11,7 @@ import { MiniUserService } from './miniapp-user.service';
 import { MiniAdminService } from './miniapp-admin.service';
 import { MiniP2Service } from './miniapp-p2.service';
 import { MiniInternalService } from './miniapp-internal.service';
+import { MiniCouponService } from './miniapp-coupon.service';
 import { MiniAuthGuard, OptionalMiniAuthGuard } from './miniapp.guard';
 
 /**
@@ -42,6 +43,7 @@ import { MiniAuthGuard, OptionalMiniAuthGuard } from './miniapp.guard';
     MiniAdminService,
     MiniP2Service,
     MiniInternalService,
+    MiniCouponService,
     MiniAuthGuard,
     OptionalMiniAuthGuard,
   ],

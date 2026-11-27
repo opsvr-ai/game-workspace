@@ -123,4 +123,30 @@ export class MiniappAdminController {
   async stats(@Query('days') days?: string): Promise<ApiResponse<unknown>> {
     return { code: 200, message: 'ok', data: await this.service.stats(days) };
   }
+  /* ---------------- 优惠券 ---------------- */
+
+  @Get('coupons')
+  async listCoupons(): Promise<ApiResponse<unknown>> {
+    return { code: 200, message: 'ok', data: await this.service.listCoupons() };
+  }
+
+  @Post('coupons')
+  async createCoupon(@Body() body: any): Promise<ApiResponse<unknown>> {
+    return { code: 201, message: '创建成功', data: await this.service.createCoupon(body) };
+  }
+
+  @Put('coupons/:id')
+  async updateCoupon(@Param('id', ParseIntPipe) id: number, @Body() body: any): Promise<ApiResponse<unknown>> {
+    return { code: 200, message: '保存成功', data: await this.service.updateCoupon(id, body) };
+  }
+
+  @Delete('coupons/:id')
+  async removeCoupon(@Param('id', ParseIntPipe) id: number): Promise<ApiResponse<unknown>> {
+    return { code: 200, message: '已停用', data: await this.service.removeCoupon(id) };
+  }
+
+  @Get('user-coupons')
+  async listUserCoupons(@Query() query: any): Promise<ApiResponse<unknown>> {
+    return { code: 200, message: 'ok', data: await this.service.listUserCoupons(query) };
+  }
 }

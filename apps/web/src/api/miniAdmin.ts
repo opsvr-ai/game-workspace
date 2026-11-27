@@ -291,6 +291,80 @@ export interface MiniStats {
   top_products: MiniStatsTopProduct[];
 }
 
+/* ────────────────────────────── 优惠券 ────────────────────────────── */
+
+/** AMOUNT = 立减固定金额；PERCENT = 打折（percentOff 是减免百分比，10 表示打 9 折） */
+export type MiniCouponType = 'AMOUNT' | 'PERCENT';
+
+export interface MiniCoupon {
+  id: number;
+  title: string;
+  type: MiniCouponType;
+  amountCents: number;
+  /** 元（后端算好的），立减券的面额 */
+  amount: number;
+  /** 折扣券的减免百分比：10 = 减 10% = 打 9 折 */
+  percentOff: number;
+  minAmountCents: number;
+  /** 使用门槛（元），0 = 无门槛 */
+  minAmount: number;
+  /** 发放总量，0 = 不限 */
+  totalQty: number;
+  claimedQty: number;
+  /** 每人限领张数 */
+  perUserLimit: number;
+  /** 格式 YYYY-MM-DD HH:mm；空字符串 = 永久有效 */
+  validFrom: string;
+  validTo: string;
+  enabled: boolean;
+  sortOrder: number;
+}
+
+/** 新建 / 编辑提交 body：金额单位是**分**，有效期是 ISO 字符串（null = 永久） */
+export interface MiniCouponPayload {
+  title: string;
+  type: MiniCouponType;
+  amountCents: number;
+  percentOff: number;
+  minAmountCents: number;
+  totalQty: number;
+  perUserLimit: number;
+  validFrom: string | null;
+  validTo: string | null;
+  enabled: boolean;
+  sortOrder: number;
+}
+
+export type MiniUserCouponStatus = 'UNUSED' | 'USED' | 'EXPIRED';
+
+/** 客户领到的一张券 */
+export interface MiniUserCoupon {
+  id: number;
+  coupon_id: number;
+  title: string;
+  customer_nickname: string;
+  status: MiniUserCouponStatus;
+  /** 用券下的小程序订单 id；'' = 还没用 */
+  order_id: number | '';
+  claimed_at: string;
+  /** 未使用时是空字符串 */
+  used_at: string;
+}
+
+export interface MiniUserCouponQuery {
+  couponId?: number;
+  /** 不传 = 全部 */
+  status?: MiniUserCouponStatus;
+  page?: number;
+}
+
+/** 领取记录后端固定每页 20 条，回包里只有 page、没有 pageSize */
+export interface MiniUserCouponPage {
+  items: MiniUserCoupon[];
+  total: number;
+  page: number;
+}
+
 export const miniAdminApi = {
   overview: () => http.get<ApiResponse<MiniOverview>>('/mini-admin/overview'),
 
@@ -363,4 +437,24 @@ export const miniAdminApi = {
   /** 今日 / 近 N 天 / 每日趋势 / 热销 Top 5；days 后端会 clamp 到 1-90 */
   stats: (days = 7) =>
     http.get<ApiResponse<MiniStats>>('/mini-admin/stats', { params: { days } }),
+
+  /* ---------------- 优惠券 ---------------- */
+
+  /** 券模板列表：后端返回数组（不分页），已按 sortOrder 排好 */
+  listCoupons: () => http.get<ApiResponse<MiniCoupon[]>>('/mini-admin/coupons'),
+
+  /** 新建：金额传分（页面按元输入 ×100），有效期传 ISO 或 null */
+  createCoupon: (payload: MiniCouponPayload) =>
+    http.post<ApiResponse<{ id: number }>>('/mini-admin/coupons', payload),
+
+  updateCoupon: (id: number, payload: MiniCouponPayload) =>
+    http.put<ApiResponse<{ id: number }>>(`/mini-admin/coupons/${id}`, payload),
+
+  /** DELETE 是软停用（enabled=false），不物理删：客户已领的券还引用着模板 */
+  removeCoupon: (id: number) =>
+    http.delete<ApiResponse<{ ok: boolean }>>(`/mini-admin/coupons/${id}`),
+
+  /** 领取记录：后端固定每页 20 条，只收 couponId / status / page */
+  listUserCoupons: (params: MiniUserCouponQuery = {}) =>
+    http.get<ApiResponse<MiniUserCouponPage>>('/mini-admin/user-coupons', { params }),
 };

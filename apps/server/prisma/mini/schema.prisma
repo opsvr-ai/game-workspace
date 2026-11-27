@@ -35,6 +35,7 @@ model MiniAppUser {
 
   orders    MiniOrder[]
   favorites MiniFavorite[]
+  coupons   MiniUserCoupon[]
   reviews   MiniReview[]
   refunds   MiniRefund[]
   complaints MiniComplaint[]
@@ -130,6 +131,10 @@ model MiniOrder {
   count           Int             @default(1)
   unitPriceCents  Int
   totalCents      Int
+  /// 优惠券抵扣（分），0 表示没用券
+  discountCents   Int      @default(0)
+  /// 使用的用户券 id
+  userCouponId    Int?
   status          String          @default("PENDING_PAY")
   payExpireAt     DateTime?
   paidAt          DateTime?
@@ -201,4 +206,48 @@ model MiniComplaint {
 
   @@index([status, createdAt])
   @@index([userId, createdAt])
+}
+/// 优惠券模板（后台发券/领券活动）
+model MiniCoupon {
+  id             Int      @id @default(autoincrement())
+  title          String
+  /// AMOUNT = 立减固定金额；PERCENT = 打折（percentOff 填 1~100）
+  type           String   @default("AMOUNT")
+  amountCents    Int      @default(0)
+  percentOff     Int      @default(0)
+  /// 使用门槛（订单金额需 >= 该值，0 = 无门槛）
+  minAmountCents Int      @default(0)
+  /// 发放总量（0 = 不限）
+  totalQty       Int      @default(0)
+  claimedQty     Int      @default(0)
+  /// 每人限领
+  perUserLimit   Int      @default(1)
+  validFrom      DateTime?
+  validTo        DateTime?
+  enabled        Boolean  @default(true)
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  userCoupons MiniUserCoupon[]
+
+  @@index([enabled, sortOrder])
+}
+
+/// 用户领到的券
+model MiniUserCoupon {
+  id        Int        @id @default(autoincrement())
+  couponId  Int
+  coupon    MiniCoupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  userId    String
+  user      MiniAppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// UNUSED | USED | EXPIRED
+  status    String     @default("UNUSED")
+  orderId   Int?
+  claimedAt DateTime   @default(now())
+  usedAt    DateTime?
+  expireAt  DateTime?
+
+  @@index([userId, status])
+  @@index([couponId, status])
 }
