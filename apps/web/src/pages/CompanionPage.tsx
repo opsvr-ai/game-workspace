@@ -367,14 +367,17 @@ const CompanionPage: React.FC = () => {
                       : `娱乐随时可进：今天业绩 ¥${data.todayRevenue} + 存单已打 ¥${data.todayDepositPlayed ?? 0} = ¥${data.entertainmentBasis ?? 0}，还没到 ¥${data.entertainmentThreshold ?? 0} → 按 ¥${data.hourlyRate ?? 0}/小时 计费`
                 }
               >
-                <Button
-                  type={data.currentStatus === 'ENTERTAINMENT' ? 'primary' : 'default'}
-                  icon={IconPlay}
-                  disabled={!entertainmentAffordable}
-                  onClick={() => switchStatus('ENTERTAINMENT')}
-                >
-                  娱乐
-                </Button>
+                {/* 用 span 包住：禁用的 Button 不触发鼠标事件，直接放 Tooltip 里提示不会出来 */}
+                <span style={{ display: 'inline-block', cursor: entertainmentAffordable ? 'pointer' : 'not-allowed' }}>
+                  <Button
+                    type={data.currentStatus === 'ENTERTAINMENT' ? 'primary' : 'default'}
+                    icon={IconPlay}
+                    disabled={!entertainmentAffordable}
+                    onClick={() => switchStatus('ENTERTAINMENT')}
+                  >
+                    娱乐
+                  </Button>
+                </span>
               </Tooltip>
               <Button
                 type={data.currentStatus === 'AVAILABLE' ? 'primary' : 'default'}
