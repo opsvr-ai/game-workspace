@@ -19,7 +19,7 @@ export class MiniUserService {
     if (!user) return null;
     return {
       id: user.id,
-      nickname: user.nickname || '蠢驴用户',
+      nickname: user.nickname || '恋屿用户',
       avatarUrl: user.avatarUrl || '',
       phone: user.phone || '',
       level: '',

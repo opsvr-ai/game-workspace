@@ -77,7 +77,7 @@ export class MiniP2Service {
       this.prisma.miniReview.aggregate({ where: { productId }, _avg: { rating: true } }),
     ]);
     return {
-      items: rows.map((r: any) => this.toReview(r, r.user?.nickname || '蠢驴用户')),
+      items: rows.map((r: any) => this.toReview(r, r.user?.nickname || '恋屿用户')),
       total,
       page: p,
       rating_avg: agg._avg.rating ? Math.round(agg._avg.rating * 10) / 10 : 0,

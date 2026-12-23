@@ -24,7 +24,7 @@ export class MiniAuthService {
     const openid = await this.resolveOpenid(code);
     const user = await this.prisma.miniAppUser.upsert({
       where: { openid },
-      create: { openid, nickname: '蠢驴用户', lastLoginAt: new Date() },
+      create: { openid, nickname: '恋屿用户', lastLoginAt: new Date() },
       update: { lastLoginAt: new Date() },
     });
     const token = await this.jwt.signAsync({ sub: user.id, typ: 'mini' }, { expiresIn: '30d' });
