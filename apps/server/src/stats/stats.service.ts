@@ -265,7 +265,9 @@ export class StatsService {
 
   /**
    * 客服当班战报：每天 12:00–24:00（北京时间）每个客服的「派单数」和「加微信数」。
-   * - 派单数：当班内以该客服身份发出的正式订单（排除只登记到工作微信的 directAdd 记录）。
+   * - 派单数：当班以该客服身份发出的正式订单中，已经被接走（线下陪玩抢到 / 线上·桥接标注了
+   *   接单人，即 companionId 有值）且未取消的单；还没派出去的不算。只登记工作微信的
+   *   directAdd 记录不计入派单数。
    * - 加微信数：当班内以该客服身份登记到工作微信的客户数（directAdd，同一客服同一客户去重）。
    * 客服 / 店长都看本店全部客服（客服自己的行在前端高亮），老板看全站。
    */
@@ -282,7 +284,7 @@ export class StatsService {
       this.prisma.order.findMany({
         where: baseWhere,
         select: {
-          id: true, csUserId: true, customerId: true, customFields: true,
+          id: true, csUserId: true, customerId: true, companionId: true, status: true, customFields: true,
           csUser: { select: { id: true, username: true, displayName: true, role: true, studioId: true, studio: { select: { name: true } } } },
           studio: { select: { id: true, name: true } },
         },
@@ -317,7 +319,9 @@ export class StatsService {
       const isDirectAdd = (o.customFields as any)?.directAdd === true;
       if (isDirectAdd) {
         row._wechatCustomers.add(o.customerId || o.id);
-      } else {
+      } else if (o.companionId && o.status !== 'CANCELLED') {
+        // 老板 2026-12-23 口径：没派出去不算；线下陪玩抢到 / 线上、桥接已标注谁接走
+        // （都会落到 companionId）才算 1 单；取消单不算。
         row.orderCount += 1;
       }
     }

@@ -103,7 +103,7 @@ const CsShiftBoard: React.FC = () => {
         rowClassName={(r) => (r.csUserId === user?.id ? 'cs-shift-own-row' : '')}
       />
       <Text type="secondary" style={{ display: 'block', marginTop: 8, fontSize: 12 }}>
-        派单数 = 当班发出的正式订单（不含只登记到工作微信的客户）；加微信数 = 当班添加到工作微信的客户数（同一客服同一客户去重）。客服端、店长端同源同口径，每 30 秒自动更新。
+        派单数 = 当班发出且已经被陪玩抢到 / 线上·桥接标注接走、未取消的正式订单（没派出去的不算）；加微信数 = 当班添加到工作微信的客户数（同一客服同一客户去重）。客服端、店长端同源同口径，每 30 秒自动更新。
       </Text>
     </Card>
   );
