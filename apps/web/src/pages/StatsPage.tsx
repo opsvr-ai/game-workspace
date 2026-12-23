@@ -1,3 +1,4 @@
+import AutoFilterTable from '../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 import React, { useState, useEffect, useCallback } from 'react';
 import { Card, Typography, Button, Row, Col, Space, DatePicker, Select, Input, Table, Tag } from 'antd';
@@ -5,6 +6,7 @@ import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import dayjs, { Dayjs } from 'dayjs';
 import { statsApi } from '../api/stats';
 import DueFollowUpBanner from '../components/DueFollowUpBanner';
+import CsShiftBoard from '../components/CsShiftBoard';
 import PageHeader from '../components/PageHeader';
 import { orderStatusConfig } from '../constants/orders';
 
@@ -184,6 +186,9 @@ const StatsPage: React.FC = () => {
       {/* 到点该跟进的客户（客服在跟进台账里记的下次跟进时间）：没有就什么都不显示 */}
       <DueFollowUpBanner />
 
+      {/* 每天 12:00–24:00 每个客服派单数 / 加微信数（客服端、店长端同源） */}
+      <CsShiftBoard />
+
       <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
         <Col xs={12} sm={4}><Card size="small"><Text type="secondary">发单总数</Text><div><Text strong style={{ fontSize: 22 }}>{s.totalOrders} 单</Text></div></Card></Col>
         <Col xs={12} sm={4}><Card size="small"><Text type="secondary">总金额</Text><div><Text strong style={{ fontSize: 22, color: SEMANTIC.dangerDeep }}>¥{s.totalAmount.toFixed(0)}</Text></div></Card></Col>
@@ -217,7 +222,7 @@ const StatsPage: React.FC = () => {
       </Card>
 
       <Card title={`订单明细（${orders.length}单）`} size="small">
-        <Table
+        <AutoFilterTable
           size="small"
           rowKey="id"
           columns={columns}
@@ -232,3 +237,4 @@ const StatsPage: React.FC = () => {
 };
 
 export default StatsPage;
+

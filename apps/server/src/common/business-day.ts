@@ -6,6 +6,27 @@
 
 export const BUSINESS_DAY_BOUNDARY_HOUR = 12;
 
+/**
+ * 客服当班日（北京时间）：每天 12:00–24:00。
+ * 12:00 前看的是前一天（最近一个已经结束的当班）；12:00 起切到当天。
+ * 返回 YYYY-MM-DD（该当班的开始日期）。
+ */
+export function latestCsShiftDayCn(now: Date = new Date()): string {
+  const cn = new Date(now.getTime() + 8 * 60 * 60 * 1000);
+  if (cn.getUTCHours() < BUSINESS_DAY_BOUNDARY_HOUR) {
+    cn.setUTCDate(cn.getUTCDate() - 1);
+  }
+  return `${cn.getUTCFullYear()}-${String(cn.getUTCMonth() + 1).padStart(2, '0')}-${String(cn.getUTCDate()).padStart(2, '0')}`;
+}
+
+/** 某日客服当班区间（北京时间当天 12:00 至当天 24:00/次日 00:00，不含结束点）。 */
+export function csShiftRangeCn(day: string): { start: Date; end: Date } {
+  const [year, mon, d] = day.split('-').map(Number);
+  // 12:00 北京时间 = 04:00 UTC；24:00 = 次日 00:00 北京时间 = 16:00 UTC。
+  const start = new Date(Date.UTC(year, mon - 1, d, BUSINESS_DAY_BOUNDARY_HOUR - 8, 0, 0, 0));
+  return { start, end: new Date(start.getTime() + 12 * 60 * 60 * 1000) };
+}
+
 /** 返回某个时间点所属的营业日（归零到当日 00:00） */
 export function businessDayOf(date: Date): Date {
   const d = new Date(date.getTime());

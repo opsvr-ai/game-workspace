@@ -372,6 +372,7 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
     {
       key: 'cs-finance', icon: IconRevenue, label: '财务',
       children: [
+        { key: '/cs/stats', label: '客服每日统计' },
         { key: '/cs/finance/commission-today', label: '我的提成' },
         { key: '/cs/billing', label: '报账系统' },
       ],

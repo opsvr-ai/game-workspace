@@ -38,6 +38,18 @@ export class StatsController {
   }
 
   /**
+   * 客服当班战报（老板 2026-12-23）：每天 12:00–24:00（北京时间），
+   * 本店每个客服派了多少单、加了几个微信；客服端和店长端用同一份数据。
+   */
+  @Get('cs-shift')
+  @UseGuards(AuthGuard('jwt'), RolesGuard)
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.CS)
+  async getCsShift(@Query('date') date: string, @Req() req: any): Promise<ApiResponse<unknown>> {
+    const data = await this.statsService.getCsShiftBoard(date, req.user);
+    return { code: 200, message: 'ok', data };
+  }
+
+  /**
    * 每日数据（老板 2026-10-07）：「每天打了多少单、多少续了、多少复购了、什么客户」，
    * 一个营业日一行，点开某一天看明细。陪玩端只能看自己；管理端看全店，可筛某个陪玩。
    */

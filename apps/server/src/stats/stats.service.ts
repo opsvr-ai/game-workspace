@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { isRenewalSegment } from '../common/price-rules';
 import { ratePercent } from '../common/customer-rates';
 import { isValidServiceSession } from '../common/service-duration';
-import { currentBusinessDayRangeCn, businessDayRange, businessDayRangeCn, businessDayKey } from '../common/business-day';
+import { currentBusinessDayRangeCn, businessDayRange, businessDayRangeCn, businessDayKey, latestCsShiftDayCn, csShiftRangeCn } from '../common/business-day';
 import { actorOfStudio, actorOfUser, scopeWhere, visibleStudioIds } from '../common/scope';
 
 export interface DailyStatsItem {
@@ -262,6 +262,75 @@ function emptyDailyStatsItem(
 @Injectable()
 export class StatsService {
   constructor(private prisma: PrismaService) {}
+
+  /**
+   * 客服当班战报：每天 12:00–24:00（北京时间）每个客服的「派单数」和「加微信数」。
+   * - 派单数：当班内以该客服身份发出的正式订单（排除只登记到工作微信的 directAdd 记录）。
+   * - 加微信数：当班内以该客服身份登记到工作微信的客户数（directAdd，同一客服同一客户去重）。
+   * 客服 / 店长都看本店全部客服（客服自己的行在前端高亮），老板看全站。
+   */
+  async getCsShiftBoard(date?: string, user?: any) {
+    const today = latestCsShiftDayCn();
+    const day = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : today;
+    const { start, end } = csShiftRangeCn(day);
+    const now = new Date();
+    const scopeStudioId = (user?.role === 'ADMIN' || user?.role === 'CS') ? user?.studioId : null;
+    const baseWhere: any = { createdAt: { gte: start, lt: end } };
+    if (scopeStudioId) baseWhere.studioId = scopeStudioId;
+
+    const [orders, csUsers] = await Promise.all([
+      this.prisma.order.findMany({
+        where: baseWhere,
+        select: {
+          id: true, csUserId: true, customerId: true, customFields: true,
+          csUser: { select: { id: true, username: true, displayName: true, role: true, studioId: true, studio: { select: { name: true } } } },
+          studio: { select: { id: true, name: true } },
+        },
+      }),
+      this.prisma.user.findMany({
+        where: {
+          role: 'CS', isAuthorized: true, resignedAt: null,
+          ...(scopeStudioId ? { studioId: scopeStudioId } : {}),
+        },
+        select: { id: true, username: true, displayName: true, studioId: true, studio: { select: { name: true } } },
+      }),
+    ]);
+
+    type Row = {
+      csUserId: string; csName: string; csDisplayName: string | null;
+      studioId: string | null; studioName: string;
+      orderCount: number; wechatAddCount: number;
+    };
+    const rows = new Map<string, Row & { _wechatCustomers: Set<string> }>();
+    const ensureRow = (id: string, name: string, displayName: string | null | undefined, studioId: string | null, studioName: string) => {
+      if (!rows.has(id)) {
+        rows.set(id, { csUserId: id, csName: name, csDisplayName: displayName || null, studioId: studioId || null, studioName: studioName || '', orderCount: 0, wechatAddCount: 0, _wechatCustomers: new Set() });
+      }
+      return rows.get(id)!;
+    };
+    for (const u of csUsers) ensureRow(u.id, u.username, u.displayName, u.studioId, (u.studio as any)?.name || '');
+    for (const o of orders) {
+      // Order.csUserId 是发单人，陪玩 / 店长自己建的订单也会落在这里；
+      // 「每个客服」的战报只统计角色确实是 CS 的发单人。
+      if (!o.csUserId || o.csUser?.role !== 'CS') continue;
+      const row = ensureRow(o.csUserId, o.csUser?.username || '未知客服', o.csUser?.displayName, o.csUser?.studioId || o.studio?.id || null, (o.csUser?.studio as any)?.name || o.studio?.name || '');
+      const isDirectAdd = (o.customFields as any)?.directAdd === true;
+      if (isDirectAdd) {
+        row._wechatCustomers.add(o.customerId || o.id);
+      } else {
+        row.orderCount += 1;
+      }
+    }
+    const resultRows = Array.from(rows.values())
+      .map(({ _wechatCustomers, ...r }) => ({ ...r, wechatAddCount: _wechatCustomers.size }))
+      .sort((a, b) => b.orderCount - a.orderCount || b.wechatAddCount - a.wechatAddCount || a.csName.localeCompare(b.csName, 'zh-CN'));
+    const totals = resultRows.reduce((acc, r) => ({ orderCount: acc.orderCount + r.orderCount, wechatAddCount: acc.wechatAddCount + r.wechatAddCount }), { orderCount: 0, wechatAddCount: 0 });
+    return {
+      date: day, startAt: start.toISOString(), endAt: end.toISOString(),
+      label: '12:00–24:00', isLive: now >= start && now < end, isToday: day === today,
+      rows: resultRows, totals, updatedAt: now.toISOString(),
+    };
+  }
 
   async getDailyStats(
     filters: {

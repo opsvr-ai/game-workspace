@@ -1,4 +1,5 @@
-﻿// craftsman-ignore: TS001,TS002,TS003
+import AutoFilterTable from '../../components/AutoFilterTable';
+// craftsman-ignore: TS001,TS002,TS003
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Card,
@@ -26,6 +27,7 @@ import { useAuthStore } from '../../stores/authStore';
 import PageHeader from '../../components/PageHeader';
 import OrderOutcomeModal from '../../components/OrderOutcome';
 import StatCard from '../../components/StatCard';
+import CsShiftBoard from '../../components/CsShiftBoard';
 import { orderTypeConfig } from '../../constants/orders';
 import { TEXT, SEMANTIC } from '../../styles/tokens';
 
@@ -521,6 +523,9 @@ const CsCommissionTodayPage: React.FC = () => {
         </Card>
       )}
 
+      {/* 每天 12:00–24:00 每个客服派单数 / 加微信数（客服端、店长端同源） */}
+      <CsShiftBoard />
+
       <Row gutter={[12, 12]} style={{ marginBottom: 12 }}>
         {summaryCards.map((c) => (
           <Col xs={12} sm={8} md={4} key={c.title}>
@@ -641,7 +646,7 @@ const CsCommissionTodayPage: React.FC = () => {
           </Space>
         }
       >
-        <Table
+        <AutoFilterTable
           rowKey="userId"
           size="small"
           loading={loading}
@@ -680,7 +685,7 @@ const CsCommissionTodayPage: React.FC = () => {
           <Tag>线上 {rc?.online ?? 0}</Tag>
           {(rc?.chased ?? 0) > 0 && <Tag color="volcano">被催过 {rc.chased} 单</Tag>}
         </Space>
-        <Table
+        <AutoFilterTable
           rowKey="orderId"
           size="small"
           loading={receivedLoading}
@@ -790,7 +795,7 @@ const CsCommissionTodayPage: React.FC = () => {
             <Tag color="purple">今日应发 {yuan(drill.row.todayPay)}</Tag>
           </Space>
         )}
-        <Table
+        <AutoFilterTable
           rowKey="orderId"
           size="small"
           loading={drillLoading}
@@ -906,3 +911,4 @@ const CsCommissionTodayPage: React.FC = () => {
 };
 
 export default CsCommissionTodayPage;
+
