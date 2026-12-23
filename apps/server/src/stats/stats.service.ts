@@ -346,6 +346,7 @@ export class StatsService {
       status?: string;
       gameName?: string;
       feeStatus?: string;
+      onlyCs?: boolean | string;
     },
     user?: any,
   ): Promise<DailyStatsResponse> {
@@ -392,8 +393,8 @@ export class StatsService {
     const orders = await this.prisma.order.findMany({
       where,
       include: {
-        csUser: { select: { id: true, username: true, displayName: true } },
-        claimedCsUser: { select: { id: true, username: true, displayName: true } },
+        csUser: { select: { id: true, username: true, displayName: true, role: true } },
+        claimedCsUser: { select: { id: true, username: true, displayName: true, role: true } },
         companion: {
           include: {
             studio: { select: { id: true, name: true, type: true } },
@@ -406,10 +407,15 @@ export class StatsService {
       orderBy: { createdAt: 'desc' },
     });
 
+    // 「只登记到工作微信」的 directAdd 不是正式订单：不能计入客服发单，也不进订单状态统计。
+    // Order.csUserId 是发单人（陪玩 / 店长自己建的也会落这里），客服汇总只认角色为 CS 的。
+    const formalOrders = orders.filter((o) => (o.customFields as any)?.directAdd !== true);
+    const csOrders = formalOrders.filter((o) => o.csUser?.role === 'CS');
+
     // Group by CS user
     const csMap = new Map<string, DailyStatsItem>();
 
-    for (const order of orders) {
+    for (const order of csOrders) {
       const csId = order.csUserId;
       if (!csMap.has(csId)) {
         csMap.set(
@@ -494,16 +500,17 @@ export class StatsService {
     if (filters.csUserId && user?.role !== 'CS') claimedWhere.claimedCsUserId = filters.csUserId;
     if (filters.studioId && user?.role === 'OWNER') claimedWhere.studioId = filters.studioId;
     if (filters.status) claimedWhere.status = filters.status;
-    const claimedOrders = await this.prisma.order.findMany({
+    const claimedRows = await this.prisma.order.findMany({
       where: claimedWhere,
       select: {
         claimedCsUserId: true,
         amount: true,
         csWorkWechatName: true,
         studio: { select: { id: true, name: true, type: true } },
-        claimedCsUser: { select: { id: true, username: true, displayName: true } },
+        claimedCsUser: { select: { id: true, username: true, displayName: true, role: true } },
       },
     });
+    const claimedOrders = claimedRows.filter((co) => co.claimedCsUser?.role === 'CS');
     const claimedMap = new Map<string, { count: number; amount: number }>();
     for (const co of claimedOrders) {
       if (!co.claimedCsUserId) continue;
@@ -576,7 +583,7 @@ export class StatsService {
       dateTo: new Date(endOfDay.getTime() - 1).toISOString().slice(0, 10),
       summary,
       csList,
-      orders: orders.map((o) => ({
+      orders: (filters.onlyCs === true || filters.onlyCs === '1' || filters.onlyCs === 'true' ? csOrders : formalOrders).map((o) => ({
         id: o.id,
         orderCode: o.orderCode,
         type: o.type,

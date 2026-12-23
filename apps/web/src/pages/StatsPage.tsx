@@ -39,6 +39,7 @@ const StatsPage: React.FC = () => {
         status,
         feeStatus,
         gameName: gameName || undefined,
+        onlyCs: true,
       });
       setData((res.data as any)?.data || null);
     } catch {

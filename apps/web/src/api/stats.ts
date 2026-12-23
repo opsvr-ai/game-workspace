@@ -9,6 +9,7 @@ export interface StatsFilters {
   status?: string;
   gameName?: string;
   feeStatus?: string;
+  onlyCs?: boolean;
 }
 
 export const statsApi = {

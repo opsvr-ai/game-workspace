@@ -10,6 +10,7 @@ import {
 import dayjs from 'dayjs';
 import http from '../../api/client';
 import CardSkeleton from '../../components/CardSkeleton';
+import CsShiftBoard from '../../components/CsShiftBoard';
 import { BG, BORDER, BRAND, TEXT, SEMANTIC } from '../../styles/tokens';
 import PageHeader from '../../components/PageHeader';
 import StatCard from '../../components/StatCard';
@@ -691,16 +692,19 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
         </Card>
       ) : null}
 
-      {/* ── 客服管理：今日发单 + 结构 ── */}
-      {boardTab === 'cs' && csStats?.csList?.length ? (
+      {/* ── 客服管理：客服当班战报 + 今日发单结构 ── */}
+      {boardTab === 'cs' ? (
         <>
-          <Row gutter={[12, 12]} style={{ marginBottom: 14, alignItems: 'stretch' }}>
-            <Col xs={12} md={6}><StatCard label="上班客服" value={`${csStats.csList.length} 人`} tint="#722ED1" /></Col>
-            <Col xs={12} md={6}><StatCard label="今日发单" value={`${csStats.summary?.totalOrders ?? 0} 单`} tint="#FAAD14" /></Col>
-            <Col xs={12} md={6}><StatCard label="今日发单金额" value={yuan(csStats.summary?.totalAmount)} tint={BRAND.primary} /></Col>
-            <Col xs={12} md={6}><StatCard label="桥接单" value={`${csStats.summary?.bridgeCount ?? 0} 单`} sub={yuan(csStats.summary?.bridgeAmount)} tint="#EB2F96" /></Col>
-          </Row>
-          <Card size="small" title="客服管理 · 今日发单">
+          <CsShiftBoard />
+          {csStats?.csList?.length ? (
+            <>
+              <Row gutter={[12, 12]} style={{ marginBottom: 14, alignItems: 'stretch' }}>
+                <Col xs={12} md={6}><StatCard label="发单客服" value={`${csStats.csList.length} 人`} tint="#722ED1" /></Col>
+                <Col xs={12} md={6}><StatCard label="今日发单（含未接）" value={`${csStats.summary?.totalOrders ?? 0} 单`} tint="#FAAD14" /></Col>
+                <Col xs={12} md={6}><StatCard label="今日发单金额" value={yuan(csStats.summary?.totalAmount)} tint={BRAND.primary} /></Col>
+                <Col xs={12} md={6}><StatCard label="桥接单" value={`${csStats.summary?.bridgeCount ?? 0} 单`} sub={yuan(csStats.summary?.bridgeAmount)} tint="#EB2F96" /></Col>
+              </Row>
+              <Card size="small" title="客服管理 · 今日发单结构">
             <AutoFilterTable
               size="small"
               rowKey={(r: any) => r.csUserId}
@@ -726,6 +730,8 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
               ]}
             />
           </Card>
+            </>
+          ) : null}
         </>
       ) : null}
 

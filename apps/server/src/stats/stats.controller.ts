@@ -22,6 +22,7 @@ export class StatsController {
     @Query('status') status: string,
     @Query('gameName') gameName: string,
     @Query('feeStatus') feeStatus: string,
+    @Query('onlyCs') onlyCs: string,
     @Req() req: any,
   ): Promise<ApiResponse<unknown>> {
     const data = await this.statsService.getDailyStats({
@@ -33,6 +34,7 @@ export class StatsController {
       status,
       gameName,
       feeStatus,
+      onlyCs,
     }, req.user);
     return { code: 200, message: 'ok', data };
   }
