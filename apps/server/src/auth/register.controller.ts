@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, unlinkSync } from 'fs';
 import { PrismaService } from '../prisma/prisma.service';
 import { notResignedWhere, pendingReviewWhere } from '../common/offboarding';
 import { actorOfStudio, scopeWhere } from '../common/scope';
+import { crossStudioIds } from '../common/cross-studio';
 import { RolesGuard, Roles } from './roles.guard';
 import { WsGateway } from '../ws/ws.gateway';
 import { UserRole } from '@chunlv/shared';
@@ -176,6 +177,9 @@ export class RegisterController {
               idCardFront,
               idCardBack,
               reviewStatus: 'PENDING',
+              // 新注册陪玩起步统一中等马（与重启清零后的全员初始段位一致）；
+              // 否则 manualTier 为空时评分兜底会直接落到下等马，0 单新人也变 LOW。
+              manualTier: 'MIDDLE',
               games: [],
               billingCode: `Z${Date.now().toString(36).toUpperCase()}`,
             },
@@ -197,6 +201,7 @@ export class RegisterController {
       desc: `${body.realName || body.username} 提交了${role === 'COMPANION' ? '陪玩' : role === 'CS' ? '客服' : '店长'}注册，去「授权 / 审核」通过或拒绝`,
       icon: '🆕',
       kind: 'audit',
+      toast: 'warning',
       hrefKey: 'audits',
       dedupeKey: `register-${user.id}`,
       dedupeMs: 5 * 60 * 1000,
@@ -212,12 +217,12 @@ export class RegisterController {
   // 待审核列表（所有角色：陪玩+店长+客服）
   @Get('users/pending-review')
   @UseGuards(AuthGuard('jwt'), RolesGuard)
-  @Roles(UserRole.OWNER, UserRole.ADMIN)
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.CS)
   async listPendingUsers(@Req() req: any): Promise<ApiResponse<unknown>> {
     // 「待审核」= 未授权且未离职：离职会把 isAuthorized 置 false，不能算待审核
     const where: any = pendingReviewWhere();
-    // ADMIN can only see users in their own studio; OWNER sees all
-    if (req.user.role === 'ADMIN' && req.user.studioId) {
+    // ADMIN / CS 只看自己工作室；OWNER 看全部（之前 CS 菜单有审核页、接口却 403）
+    if ((req.user.role === 'ADMIN' || req.user.role === 'CS') && req.user.studioId) {
       Object.assign(where, scopeWhere(actorOfStudio(req.user.studioId, 'ADMIN')));
     }
     const data = await this.prisma.user.findMany({
@@ -238,10 +243,17 @@ export class RegisterController {
   @UseGuards(AuthGuard('jwt'), RolesGuard)
   @Roles(UserRole.OWNER, UserRole.ADMIN)
   async listCsUsers(@Req() req: any): Promise<ApiResponse<unknown>> {
+    const crossIds = await crossStudioIds(this.prisma, req.user);
     const data = await this.prisma.user.findMany({
       // 离职的客服不再出现在绑定名单里（否则工作微信会被派给已经走的人）
-      where: { ...scopeWhere(actorOfStudio(req.user.studioId, 'ADMIN')), role: 'CS', ...notResignedWhere() },
-      select: { id: true, username: true, displayName: true },
+      where: {
+        ...(crossIds.length
+          ? { studioId: { in: crossIds } }
+          : scopeWhere(actorOfStudio(req.user.studioId, 'ADMIN'))),
+        role: 'CS',
+        ...notResignedWhere(),
+      },
+      select: { id: true, username: true, displayName: true, studioId: true, studio: { select: { name: true } } },
       orderBy: { createdAt: 'asc' },
     });
     return { code: 200, message: 'ok', data };

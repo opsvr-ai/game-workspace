@@ -104,7 +104,7 @@ export function useMenuBadges(user: UserInfo | null | undefined): MenuBadges {
   const seenRef = useRef(0);
 
   useEffect(() => {
-    if (role !== 'OWNER' && role !== 'ADMIN') return;
+    if (role !== 'OWNER' && role !== 'ADMIN' && role !== 'CS') return;
     const seenKey = `pending-seen-${seenSuffix}`;
     seenRef.current = loadSeenCount(seenKey);
     const doFetch = async () => {
@@ -119,7 +119,8 @@ export function useMenuBadges(user: UserInfo | null | undefined): MenuBadges {
       } catch {}
     };
     doFetch();
-    const t = setInterval(() => { if (document.visibilityState === 'visible') doFetch(); }, 120000);
+    // 新注册要在管理端尽快挂红点，不能等两分钟一次；30 秒是轻量轮询。
+    const t = setInterval(() => { if (document.visibilityState === 'visible') doFetch(); }, 30000);
     return () => clearInterval(t);
   }, [role, userId]);
 

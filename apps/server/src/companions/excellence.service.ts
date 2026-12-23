@@ -389,7 +389,16 @@ export class ExcellenceService implements OnModuleInit {
     //   边界（不动老口径）：一个客户只在「他当搭档的续单 / 复购单」里出现过、没有他参与的首单 →
     //   不进分母也不进分子（分子永远只在「打过首单的客户」里数，防止比率 >100%）。
     const RATE_WINDOW_DAYS = 30;
-    const rateWindowStart = new Date(Date.now() - RATE_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+    // 一、清空历史评分基线：老板确认从某天起重新开始，之前的订单 / 综合分不再带入。
+    // 保留真实订单本身（财务 / 业绩还要用），只把评分窗口的起点抬到 reset_at，
+    // 并且 reset 之前没有“新单”，让 manualTier=MIDDLE 的中等马兜底生效。
+    const resetRow = await this.prisma.systemConfig
+      .findUnique({ where: { key: 'excellence.reset_at' } })
+      .catch(() => null);
+    const resetRaw: any = (resetRow?.value as any)?.at ?? resetRow?.value;
+    const resetMs = resetRaw ? new Date(resetRaw).getTime() : 0;
+    const scoreResetAt = Number.isFinite(resetMs) && resetMs > 0 ? new Date(resetMs) : null;
+    const rateWindowStart = new Date(Math.max(Date.now() - RATE_WINDOW_DAYS * 24 * 60 * 60 * 1000, scoreResetAt?.getTime() || 0));
 
     // 一单都没成交过的人也要有一份结果（哪怕全是 0）：helper 会给名单里每个人都建一行。
 
@@ -560,10 +569,32 @@ export class ExcellenceService implements OnModuleInit {
     // 战绩图采纳加分：直接叠加到综合分。
     const bonusRows = await this.prisma.companion.findMany({
       where: { id: { in: ids } },
-      select: { id: true, bonusScore: true, studioId: true },
+      select: { id: true, bonusScore: true, studioId: true, manualTier: true },
     });
     const bonusMap = new Map(bonusRows.map((b) => [b.id, b.bonusScore || 0]));
     const studioIdOfCompanion = new Map(bonusRows.map((b) => [b.id, b.studioId as string | null]));
+    const manualTierOfCompanion = new Map(bonusRows.map((b) => [b.id, (b as any).manualTier as string | null]));
+    const [everMain, everCo] = await Promise.all([
+      this.prisma.order.groupBy({
+        by: ['companionId'],
+        where: {
+          companionId: { in: ids }, status: { not: 'CANCELLED' },
+          ...(scoreResetAt ? { createdAt: { gte: scoreResetAt } } : {}),
+        },
+        _count: { _all: true },
+      }),
+      this.prisma.order.groupBy({
+        by: ['coCompanionId'],
+        where: {
+          coCompanionId: { in: ids }, status: { not: 'CANCELLED' },
+          ...(scoreResetAt ? { createdAt: { gte: scoreResetAt } } : {}),
+        },
+        _count: { _all: true },
+      }),
+    ]);
+    const everOrderCount = new Map<string, number>();
+    for (const r of everMain) if (r.companionId) everOrderCount.set(r.companionId, (everOrderCount.get(r.companionId) || 0) + r._count._all);
+    for (const r of everCo) if (r.coCompanionId) everOrderCount.set(r.coCompanionId, (everOrderCount.get(r.coCompanionId) || 0) + r._count._all);
 
     for (const [cid, s] of rates) {
       // 老板 2026-10-29：续单率 / 复购率 / 首单成功率全部停用。
@@ -603,6 +634,12 @@ export class ExcellenceService implements OnModuleInit {
         if (revenue < metrics.revenueFloor) tier = 'LOW';
         else if (tier === 'LOW') tier = 'MIDDLE';
       }
+      // 清空数据后的起步段位：只有「从没打过任何一单」的人吃手动中等马兜底；
+      // 以后哪怕 30 天窗口清零，也按真实能力掉下去。
+      const manualTier = manualTierOfCompanion.get(cid);
+      // 新注册/历史上未写过 manualTier 且从没打过单的人，也按起步「中等马」处理，
+      // 不能因为字段为空在 0 单时显示下等马。
+      if ((everOrderCount.get(cid) || 0) === 0) tier = (manualTier || 'MIDDLE') as any;
       result.set(cid, {
         isExcellent: tier === 'TOP',
         tier,

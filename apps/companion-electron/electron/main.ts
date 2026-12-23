@@ -8,7 +8,7 @@ import { store } from './store';
 import { getServerUrl } from './config';
 import { logger } from './logger';
 import { connectWebSocket, disconnectWebSocket, emitStatus, onWsEvent, isConnected } from './websocket';
-import { handleUpdateCommand, checkForUpdates } from './updater';
+import { handleUpdateCommand, checkForUpdates, getClientUpdateState } from './updater';
 import { createTray, setTrayReloadHandler, updateTrayRole } from './tray';
 import { PAGE_BUSY_PROBE, decidePageReload } from './reload-policy';
 import {
@@ -20,7 +20,7 @@ import {
   shouldStartCapture,
   type ShellRole,
 } from './role-policy';
-import { startCapture, stopCaptureAndFlush, cleanupStaleCaptures, flushAllPending, pauseCapture, resumeCapture } from './capture';
+import { startCapture, stopCaptureAndFlush, cleanupStaleCaptures, flushAllPending, pauseCapture, resumeCapture, captureNow } from './capture';
 import { handleStatusChanged, handleIdleRestSleep, ensureHibernateEnabled, setAppPassword, setAppPasswordHash, verifyAppPassword } from './screen-lock';
 import {
   decideBannerRoute,
@@ -210,6 +210,145 @@ async function syncClientAdminPassword(): Promise<boolean> {
   return false;
 }
 
+/** 随客户端打包的「电脑清理」脚本路径（开发时用 public 下的同一份）。 */
+function cleanupScriptPath(): string {
+  if (app.isPackaged) return path.join(process.resourcesPath, 'cleanup-leftovers.ps1');
+  return path.join(__dirname, '../public/cleanup-leftovers.ps1');
+}
+
+/** 读取脚本刚写出的 JSON 报告（桌面 uninstalled-leftovers-*.json）。 */
+function readCleanupReport(): any[] {
+  try {
+    const dir = app.getPath('desktop');
+    const files = fs.readdirSync(dir)
+      .filter((n) => /^uninstalled-leftovers-.*\.json$/i.test(n))
+      .map((n) => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs }))
+      .sort((a, b) => b.t - a.t);
+    if (!files.length) return [];
+    const raw = fs.readFileSync(path.join(dir, files[0].n), 'utf8').trim();
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    return [];
+  }
+}
+
+async function runCleanupScript(quarantine: boolean | 'purge'): Promise<{ ok: boolean; items?: any[]; output?: string; error?: string }> {
+  const script = cleanupScriptPath();
+  if (!fs.existsSync(script)) return { ok: false, error: `清理脚本不存在：${script}` };
+  return await new Promise((resolve) => {
+    const args = ['-NoProfile', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', script];
+    if (quarantine === 'purge') args.push('-Purge');
+    else if (quarantine) args.push('-Quarantine');
+    execFile('powershell.exe', args, {
+      windowsHide: true,
+      timeout: 5 * 60 * 1000,
+      maxBuffer: 16 * 1024 * 1024,
+      encoding: 'utf8',
+    }, (err, stdout, stderr) => {
+      const text = String(stdout || '');
+      if (err && !quarantine) {
+        resolve({ ok: false, error: String(stderr || err.message || err).trim().slice(0, 2000) });
+        return;
+      }
+      resolve({
+        ok: true,
+        items: readCleanupReport(),
+        output: text.trim().slice(-3000) || String(stderr || '').trim().slice(-1000),
+      });
+    });
+  });
+}
+
+/** 深度清理脚本：失效快捷方式 / 服务 / 计划任务 / 卸载项。 */
+function deepCleanupScriptPath(): string {
+  if (app.isPackaged) return path.join(process.resourcesPath, 'deep-cleanup-uninstalled.ps1');
+  return path.join(__dirname, '../public/deep-cleanup-uninstalled.ps1');
+}
+
+function readDeepCleanupReport(): any[] {
+  try {
+    const dir = app.getPath('desktop');
+    const files = fs.readdirSync(dir)
+      .filter((n) => /^deep-cleanup-.*\.json$/i.test(n))
+      .map((n) => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs }))
+      .sort((a, b) => b.t - a.t);
+    if (!files.length) return [];
+    const raw = fs.readFileSync(path.join(dir, files[0].n), 'utf8').trim();
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    return [];
+  }
+}
+
+async function runDeepCleanupScript(apply: boolean): Promise<{ ok: boolean; items?: any[]; output?: string; error?: string }> {
+  const script = deepCleanupScriptPath();
+  if (!fs.existsSync(script)) return { ok: false, error: `深度清理脚本不存在：${script}` };
+  return await new Promise((resolve) => {
+    const args = ['-NoProfile', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', script];
+    if (apply) args.push('-Apply');
+    execFile('powershell.exe', args, {
+      windowsHide: true,
+      timeout: 5 * 60 * 1000,
+      maxBuffer: 16 * 1024 * 1024,
+      encoding: 'utf8',
+    }, (err, stdout, stderr) => {
+      if (err) {
+        resolve({ ok: false, error: String(stderr || err.message || err).trim().slice(0, 2000) });
+        return;
+      }
+      resolve({ ok: true, items: readDeepCleanupReport(), output: String(stdout || '').trim().slice(-3000) });
+    });
+  });
+}
+
+/** 图片/视频清理脚本：只扫用户目录，-Apply 移动到隔离目录。 */
+function mediaCleanupScriptPath(): string {
+  if (app.isPackaged) return path.join(process.resourcesPath, 'media-cleanup-uninstalled.ps1');
+  return path.join(__dirname, '../public/media-cleanup-uninstalled.ps1');
+}
+
+function readMediaCleanupReport(): any[] {
+  try {
+    const dir = app.getPath('desktop');
+    const files = fs.readdirSync(dir)
+      .filter((n) => /^media-cleanup-.*\.json$/i.test(n))
+      .map((n) => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs }))
+      .sort((a, b) => b.t - a.t);
+    if (!files.length) return [];
+    const raw = fs.readFileSync(path.join(dir, files[0].n), 'utf8').trim();
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    return [];
+  }
+}
+
+async function runMediaCleanupScript(apply: boolean): Promise<{ ok: boolean; items?: any[]; output?: string; error?: string }> {
+  const script = mediaCleanupScriptPath();
+  if (!fs.existsSync(script)) return { ok: false, error: `图片视频清理脚本不存在：${script}` };
+  return await new Promise((resolve) => {
+    const args = ['-NoProfile', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', script];
+    if (apply) args.push('-Apply');
+    execFile('powershell.exe', args, {
+      windowsHide: true,
+      timeout: 10 * 60 * 1000,
+      maxBuffer: 32 * 1024 * 1024,
+      encoding: 'utf8',
+    }, (err, stdout, stderr) => {
+      if (err) {
+        resolve({ ok: false, error: String(stderr || err.message || err).trim().slice(0, 2000) });
+        return;
+      }
+      resolve({ ok: true, items: readMediaCleanupReport(), output: String(stdout || '').trim().slice(-3000) });
+    });
+  });
+}
+
 type SavedWindowBounds = {
   width?: number;
   height?: number;
@@ -277,6 +416,10 @@ let loadOk = false;
 let loadFailed = false;
 let loadWatchdog: ReturnType<typeof setTimeout> | null = null;
 let autoRetryTimer: ReturnType<typeof setTimeout> | null = null;
+// 连不上服务器时不要每 10 秒无限重拉整个登录页：退避到最多 5 分钟一次。
+// 2026-11-27 老板：10 个 Electron 进程不停重试，把网卡带宽打满。
+let retryDelayMs = 10_000;
+const MAX_RETRY_DELAY_MS = 5 * 60_000;
 
 /** 把「登录页加载失败」回传服务端，落到 client-errors/（客服端同款接口，公开不用令牌）。 */
 function reportLoadFailure(desc: string, code: number | string): void {
@@ -348,6 +491,8 @@ function loadLoginPage(reason: string): void {
   loadOk = false;
   loadFailed = false;
   if (loadWatchdog) clearTimeout(loadWatchdog);
+  // 只保留一个重试定时器，防止失败回调叠出多个并行重试。
+  if (autoRetryTimer) clearTimeout(autoRetryTimer);
   // 30 秒还没加载完就当成失败（服务器没响应时 Chromium 可能一直转圈、不报错）。
   loadWatchdog = setTimeout(() => {
     if (!mainWindow || mainWindow.isDestroyed() || loadOk) return;
@@ -357,18 +502,23 @@ function loadLoginPage(reason: string): void {
   mainWindow.loadURL(getLoginUrl());
 }
 
-/** 登录页加载失败：记日志 / 上报 / 显示兜底页 / 10 秒后自动重试。 */
+/** 登录页加载失败：记日志 / 上报 / 显示兜底页 / 退避重试。 */
 function onPageLoadFailure(desc: string, code: number | string): void {
   loadAttempts += 1;
   loadFailed = true;
   if (loadWatchdog) clearTimeout(loadWatchdog);
-  logger.warn('Login page load failed', { attempt: loadAttempts, code, desc });
+  logger.warn('Login page load failed', { attempt: loadAttempts, code, desc, retryDelayMs });
   reportLoadFailure(desc, code);
+  // 先把 Chromium 里还没结束的导航停掉，避免超时后旧请求继续占带宽。
+  try {
+    mainWindow?.webContents.stop();
+  } catch { /* ignore */ }
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.loadURL(buildLoadErrorHtml(`${desc}（${code}）`));
   }
   if (autoRetryTimer) clearTimeout(autoRetryTimer);
-  autoRetryTimer = setTimeout(() => loadLoginPage('auto-retry'), 10000);
+  autoRetryTimer = setTimeout(() => loadLoginPage('auto-retry'), retryDelayMs);
+  retryDelayMs = Math.min(MAX_RETRY_DELAY_MS, retryDelayMs * 2);
 }
 
 /**
@@ -1980,12 +2130,59 @@ function setupIPC(): void {
   });
   ipcMain.handle('config:getServerUrl', () => getServerUrl());
   ipcMain.handle('app:getVersion', () => app.getVersion());
+  // 网页读取当前是否正在静默更新（更新期间点接单/娱乐提示「正在更新」）。
+  ipcMain.handle('app:update-state-get', () => getClientUpdateState());
   // 「连不上服务器」兜底页上的「立即重新加载」按钮（从客服端外壳移植）。
   // 走主进程重新加载登录页，不整页刷新 —— 重试计数从 0 重新算，页面不会把兜底页当成加载成功。
   ipcMain.handle('app:reload', () => {
     loadAttempts = 0;
+    retryDelayMs = 10_000;
     loadLoginPage('manual-reload');
     return true;
+  });
+  // 设置中心 → 电脑清理：调用随客户端打包的 PowerShell 脚本。
+  // 默认只扫描报告；确认后只做“隔离移动”，不直接删除。
+  ipcMain.handle('cleanup:scan', async () => {
+    if (currentRole !== 'ADMIN' && currentRole !== 'OWNER') {
+      return { ok: false, error: '只有店长 / 老板可用' };
+    }
+    return await runCleanupScript(false);
+  });
+  ipcMain.handle('cleanup:quarantine', async () => {
+    if (currentRole !== 'ADMIN' && currentRole !== 'OWNER') {
+      return { ok: false, error: '只有店长 / 老板可用' };
+    }
+    return await runCleanupScript(true);
+  });
+  ipcMain.handle('cleanup:purge', async () => {
+    if (currentRole !== 'ADMIN' && currentRole !== 'OWNER') {
+      return { ok: false, error: '只有店长 / 老板可用' };
+    }
+    return await runCleanupScript('purge');
+  });
+  ipcMain.handle('cleanup:deepScan', async () => {
+    if (currentRole !== 'ADMIN' && currentRole !== 'OWNER') {
+      return { ok: false, error: '只有店长 / 老板可用' };
+    }
+    return await runDeepCleanupScript(false);
+  });
+  ipcMain.handle('cleanup:deepPurge', async () => {
+    if (currentRole !== 'ADMIN' && currentRole !== 'OWNER') {
+      return { ok: false, error: '只有店长 / 老板可用' };
+    }
+    return await runDeepCleanupScript(true);
+  });
+  ipcMain.handle('cleanup:mediaScan', async () => {
+    if (currentRole !== 'ADMIN' && currentRole !== 'OWNER') {
+      return { ok: false, error: '只有店长 / 老板可用' };
+    }
+    return await runMediaCleanupScript(false);
+  });
+  ipcMain.handle('cleanup:mediaMove', async () => {
+    if (currentRole !== 'ADMIN' && currentRole !== 'OWNER') {
+      return { ok: false, error: '只有店长 / 老板可用' };
+    }
+    return await runMediaCleanupScript(true);
   });
   ipcMain.on('auth:setCurrentUser', (_e, userId: string, username: string) => {
     if (typeof userId === 'string' && userId) store.set('currentUserId', userId);
@@ -2025,6 +2222,14 @@ function setupIPC(): void {
       });
       return;
     }
+    // 老板 2026-11-16：宋树祥点开始服务后，三角洲刚启动就被旧「空闲黑名单」杀掉。
+    // 根因是本地先切 BUSY、但服务端的新空名单还没回来，旧 blacklist 仍挂着。
+    // 切 BUSY 的同一刻先本地撤掉旧名单，别等网络往返 —— 服务端随后会再推权威名单。
+    if (status === 'BUSY') {
+      store.set('lastStatus', 'BUSY');
+      startBlacklistGuard([], []);
+      logger.info('Cleared old blacklist immediately on BUSY');
+    }
     emitStatus(status);
     if (status === 'RESTING') void reportSleepMarker('manual-rest');
     else void reportWakeMarker();
@@ -2060,6 +2265,10 @@ function setupIPC(): void {
       return;
     }
     void startCapture(sessionId);
+  });
+  ipcMain.on('session:capture-now', () => {
+    if (!shouldStartCapture(currentRole)) return;
+    captureNow();
   });
   ipcMain.on('session:pause', () => {
     if (!shouldStartCapture(currentRole)) return;
@@ -2523,6 +2732,7 @@ app.whenReady().then(() => {
     if (!url.startsWith(getServerUrl().replace(/\/$/, ''))) return;
     loadOk = true;
     loadAttempts = 0;
+    retryDelayMs = 10_000;
     if (loadWatchdog) clearTimeout(loadWatchdog);
     if (autoRetryTimer) clearTimeout(autoRetryTimer);
     logger.info('Page loaded ok', { url: url.slice(0, 120) });

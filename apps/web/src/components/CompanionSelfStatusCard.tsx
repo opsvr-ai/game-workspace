@@ -18,10 +18,10 @@ const pct = (v: unknown) => `${Math.round(Number(v) || 0)}%`;
 const yuan = (v: unknown) => `¥${(Number(v) || 0).toFixed(1)}`;
 
 const STATUS_META: Record<string, { label: string; color: string; bg: string }> = {
-  BUSY: { label: '接单中', color: '#F5222D', bg: SEMANTIC.dangerSoft },
+  BUSY: { label: '服务中', color: '#F5222D', bg: SEMANTIC.dangerSoft },
   ENTERTAINMENT: { label: '娱乐中', color: '#FAAD14', bg: SEMANTIC.warningSoft },
-  AVAILABLE: { label: '空闲', color: '#52C41A', bg: SEMANTIC.successSoft },
-  RESTING: { label: '休息', color: '#FA8C16', bg: SEMANTIC.orangeSoft },
+  AVAILABLE: { label: '空闲等单', color: '#52C41A', bg: SEMANTIC.successSoft },
+  RESTING: { label: '休息中', color: '#FA8C16', bg: SEMANTIC.orangeSoft },
   OFFLINE: { label: '离线', color: TEXT.tertiary, bg: '#f5f5f5' },
 };
 

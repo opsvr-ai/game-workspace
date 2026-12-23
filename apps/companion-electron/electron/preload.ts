@@ -17,15 +17,30 @@ contextBridge.exposeInMainWorld('electronAPI', {
    * 走主进程重新加载登录页，不整页刷新，重试计数不会被清零。
    */
   reloadApp: () => ipcRenderer.invoke('app:reload'),
+  cleanupScan: () => ipcRenderer.invoke('cleanup:scan'),
+  cleanupQuarantine: () => ipcRenderer.invoke('cleanup:quarantine'),
+  cleanupPurge: () => ipcRenderer.invoke('cleanup:purge'),
+  cleanupDeepScan: () => ipcRenderer.invoke('cleanup:deepScan'),
+  cleanupDeepPurge: () => ipcRenderer.invoke('cleanup:deepPurge'),
+  cleanupMediaScan: () => ipcRenderer.invoke('cleanup:mediaScan'),
+  cleanupMediaMove: () => ipcRenderer.invoke('cleanup:mediaMove'),
   setAppPassword: (oldPassword: string, newPassword: string) =>
     ipcRenderer.invoke('app:set-password', oldPassword, newPassword),
   sessionWatch: (sessionId: string) => ipcRenderer.send('session:watch', sessionId),
+  sessionCaptureNow: () => ipcRenderer.send('session:capture-now'),
   sessionWatchStop: () => ipcRenderer.invoke('session:watch-stop'),
   sessionPause: () => ipcRenderer.send('session:pause'),
   sessionResume: () => ipcRenderer.send('session:resume'),
   unlockScreen: (pass: string) => ipcRenderer.invoke('screen:unlock', pass),
   getServerUrl: () => ipcRenderer.invoke('config:getServerUrl'),
   getAppVersion: () => ipcRenderer.invoke('app:getVersion'),
+  /** 客户端静默更新状态：更新进行中点接单/娱乐会提示「正在更新」。 */
+  getUpdateState: () => ipcRenderer.invoke('app:update-state-get'),
+  onUpdateState: (cb: (state: { updating?: boolean; version?: string; percent?: number; phase?: string }) => void) => {
+    const handler = (_e: unknown, state: any) => cb(state || {});
+    ipcRenderer.on('app:update-state', handler as any);
+    return () => ipcRenderer.removeListener('app:update-state', handler as any);
+  },
   /** 打开/聚焦一个「独立的聊天窗口」（一个联系人一个系统窗口，能最小化到任务栏 —— 老板 2026-10-05）。 */
   openChatWindow: (payload: {
     conversationId: string;

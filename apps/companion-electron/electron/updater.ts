@@ -1,5 +1,5 @@
 // craftsman-ignore: TS001
-import { app } from 'electron';
+import { app, webContents } from 'electron';
 import { getServerUrl } from './config';
 import { store } from './store';
 import { logger } from './logger';
@@ -193,6 +193,28 @@ export const __test__ = {
 // 品牌用中性的「蠢驴电竞」（统一客户端，不再叫「陪玩管理」）。
 function setUpdateProgress(percent: number): void {
   updateTrayTooltip(`${SHELL_BRAND} · 正在更新 ${percent}%`);
+  pushClientUpdateState({ percent });
+}
+
+// ── 更新状态广播（老板 2026-12-22 更新规则）──────────────────────────────
+// 陪玩端开机先静默更新；更新进行中，网页点「接单 / 娱乐」等入口时统一提示「正在更新」。
+// 网页通过 preload 暴露的 onUpdateState / getUpdateState 读取这里的状态。
+type ClientUpdateState = { updating: boolean; version: string; percent: number; phase: string };
+let clientUpdateState: ClientUpdateState = { updating: false, version: '', percent: 0, phase: 'idle' };
+
+export function getClientUpdateState(): ClientUpdateState {
+  return clientUpdateState;
+}
+
+function pushClientUpdateState(patch: Partial<ClientUpdateState>): void {
+  clientUpdateState = { ...clientUpdateState, ...patch };
+  try {
+    for (const wc of webContents.getAllWebContents()) {
+      if (!wc.isDestroyed()) wc.send('app:update-state', clientUpdateState);
+    }
+  } catch {
+    /* 窗口还没建好时忽略，网页初始化会主动 getUpdateState */
+  }
 }
 
 function downloadZipWithProgress(
@@ -363,6 +385,8 @@ async function performUpdate(downloadUrl: string, version = ''): Promise<void> {
   const localZip = path.join(localDir, 'update.zip');
   // 上一轮在接单时已经把这一版的包下好了 → 不用再下 123MB，等空闲直接装。
   const havePackage = stagedPackageReady(version, localZip);
+  // 从这一轮开始就算「正在更新」：网页点接单/娱乐会提示「正在更新」。
+  pushClientUpdateState({ updating: true, version, percent: 0, phase: havePackage ? 'installing' : 'downloading' });
   // 接单中也可以静默下载：限速 10MB/s，低占用；真正换版仍然等这单结束，
   // 避免重启客户端打断正在进行的服务。
   if (!havePackage) {
@@ -372,6 +396,7 @@ async function performUpdate(downloadUrl: string, version = ''): Promise<void> {
         freeMB: Math.round(free / 1024 / 1024),
         needMB: MIN_FREE_DISK_BYTES / 1024 / 1024,
       });
+      pushClientUpdateState({ updating: false, percent: 0, phase: 'idle' });
       return;
     }
     // 下载本身不打断接单（计时、截图、客户都在陪玩那边，跟这儿没关系），
@@ -383,6 +408,7 @@ async function performUpdate(downloadUrl: string, version = ''): Promise<void> {
     const token = (store.get('refreshToken') as string) || (store.get('token') as string) || '';
     if (!(await acquireUpdateSlotWithRetry(serverUrl, token))) {
       logger.info('Update slot busy, skip this round and retry later', { hasToken: !!token });
+      pushClientUpdateState({ updating: false, percent: 0, phase: 'idle' });
       return;
     }
     startUpdateSpin();
@@ -402,13 +428,16 @@ async function performUpdate(downloadUrl: string, version = ''): Promise<void> {
       // 不会变成「下载失败 → 退出重启 → 又失败」的循环。
       if (companionBusy()) {
         logger.info('Download failed while the companion is busy, retry later instead of restarting');
+        pushClientUpdateState({ updating: false, percent: 0, phase: 'idle' });
         return;
       }
       // 这台机器的看门狗守的不是陪玩端 → 信号写不得（写了会换错目录），也别退出（退出就没人拉起来）。
       if (!watchdogWatchesCompanion()) {
         logger.warn('Watchdog on this machine does not watch the companion client — skip handoff');
+        pushClientUpdateState({ updating: false, percent: 0, phase: 'idle' });
         return;
       }
+      pushClientUpdateState({ updating: true, phase: 'installing' });
       signalUpdate(downloadUrl, undefined, version);
       rememberUpdateAttempt(version);
       setTimeout(() => { app.exit(0); }, 800);
@@ -420,14 +449,17 @@ async function performUpdate(downloadUrl: string, version = ''): Promise<void> {
   }
   // 包已经在本地了（备货标记还在）。到这一步才需要「别打断接单」：
   // 陪玩空闲就直接换版；正在接单就等这一单打完（见 mayApplyUpdateNow）。
+  pushClientUpdateState({ updating: true, phase: 'installing' });
   if (!(await mayApplyUpdateNow('before applying downloaded package'))) {
     logger.info('Deferred, keep the downloaded package and try again next round');
+    pushClientUpdateState({ updating: false, percent: 0, phase: 'idle' });
     return;
   }
   // 同机装了客服端、而身份被写成 cs 的机器：这份陪玩端的包绝不能被那份看门狗解压出去。
   // 这一轮不装、也不退出（退出就没人拉起来了）；备好的包留着，下轮或身份修好之后再用。
   if (!watchdogWatchesCompanion()) {
     logger.warn('Watchdog on this machine does not watch the companion client — keep the package, skip this round');
+    pushClientUpdateState({ updating: false, percent: 0, phase: 'idle' });
     return;
   }
   signalUpdate(downloadUrl, localZip, version);

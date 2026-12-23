@@ -1,3 +1,4 @@
+import AutoFilterTable from '../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -8,6 +9,7 @@ import { message } from '../utils/feedback';
 import { ReloadOutlined, DesktopOutlined, SearchOutlined } from '@ant-design/icons';
 import { CompanionStatus } from '@chunlv/shared';
 import { companionsApi } from '../api/companions';
+import http from '../api/client';
 import { customersApi } from '../api/customers';
 import { employeesApi } from '../api/employees';
 import { authApi } from '../api/client';
@@ -145,6 +147,12 @@ const CompanionsPage: React.FC = () => {
   const [financeCompanion, setFinanceCompanion] = useState<Personnel | null>(null);
   const [financeSaving, setFinanceSaving] = useState(false);
   const [financeForm] = Form.useForm();
+  const [recruitRows, setRecruitRows] = useState<any[]>([]);
+  const [recruitBonus, setRecruitBonus] = useState<Record<string, number>>({});
+  const [recruitOpen, setRecruitOpen] = useState(false);
+  const [editingRecruit, setEditingRecruit] = useState<any>(null);
+  const [recruitSaving, setRecruitSaving] = useState(false);
+  const [recruitForm] = Form.useForm();
 
   // 离职陪玩客户清单 + 重新派新单
   const [formerCompanion, setFormerCompanion] = useState<Personnel | null>(null);
@@ -177,10 +185,10 @@ const CompanionsPage: React.FC = () => {
 
   const STATUS_TABS: { label: string; value: string | undefined }[] = [
     { label: '全部', value: undefined },
-    { label: '在线', value: 'AVAILABLE' },
-    { label: '忙碌', value: 'BUSY' },
-    { label: '娱乐', value: 'ENTERTAINMENT' },
-    { label: '休息', value: 'RESTING' },
+    { label: '空闲等单', value: 'AVAILABLE' },
+    { label: '服务中', value: 'BUSY' },
+    { label: '娱乐中', value: 'ENTERTAINMENT' },
+    { label: '休息中', value: 'RESTING' },
     { label: '离线', value: 'OFFLINE' },
     { label: '已离职', value: 'RESIGNED' },
   ];
@@ -204,9 +212,50 @@ const CompanionsPage: React.FC = () => {
     }
   }, []);
 
+  const fetchRecruitData = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const [r, b] = await Promise.all([
+        http.get('/companions/recruitments'),
+        http.get('/companions/referral-bonus-overview'),
+      ]);
+      setRecruitRows((r.data as any)?.data || []);
+      const map: Record<string, number> = {};
+      for (const x of ((b.data as any)?.data || [])) map[x.companionId] = Number(x.totalBonusYuan || 0);
+      setRecruitBonus(map);
+    } catch { /* 旧数据 / 无权限不影响列表 */ }
+  }, [isAdmin]);
+
+  useEffect(() => { void fetchRecruitData(); }, [fetchRecruitData]);
+
+  const submitRecruit = async () => {
+    try {
+      const v = await recruitForm.validateFields();
+      setRecruitSaving(true);
+      if (editingRecruit) {
+        await http.patch(`/companions/recruitments/${editingRecruit.id}`, { bonusPct: v.bonusPct });
+      } else {
+        await http.post('/companions/recruitments', {
+          recruiterCompanionId: v.recruiterCompanionId,
+          recruitedCompanionId: v.recruitedCompanionId,
+          bonusPct: v.bonusPct,
+        });
+      }
+      message.success(editingRecruit ? '提成比例已修改' : '增员关系已保存');
+      setRecruitOpen(false);
+      setEditingRecruit(null);
+      recruitForm.resetFields();
+      await fetchRecruitData();
+    } catch (e: any) {
+      if (e?.errorFields) return;
+      message.error(extractErrorMessage(e, '保存失败'));
+    } finally {
+      setRecruitSaving(false);
+    }
+  };
+
   useEffect(() => {
     if (!workCompanionParam && !workNameParam) return;
-    // 只有名字（老通知）时，等人员列表加载完再按名字找；找不到就不弹。
     if (!workCompanionParam && loading && companions.length === 0) return;
     const hit = companions.find(
       (c) =>
@@ -774,6 +823,45 @@ const CompanionsPage: React.FC = () => {
       },
     ];
 
+    // Admin/Owner only: 增员架构（谁招的谁 / 提成 / 本月提奖）
+    if (isAdmin) {
+      cols.push({
+        title: '增员',
+        key: 'recruit',
+        width: 190,
+        render: (_: unknown, record: Personnel) => {
+          const recruited = recruitRows.find((r: any) => r.recruitedCompanionId === record.companionId);
+          const recruits = recruitRows.filter((r: any) => r.recruiterCompanionId === record.companionId);
+          return (
+            <div style={{ fontSize: 12 }}>
+              {recruited && <div>增员人：{recruited.recruiterName}（{recruited.bonusPct}%）</div>}
+              {recruited && (
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ padding: 0, height: 18 }}
+                  onClick={() => {
+                    setEditingRecruit(recruited);
+                    recruitForm.setFieldsValue({
+                      recruiterCompanionId: recruited.recruiterCompanionId,
+                      recruitedCompanionId: recruited.recruitedCompanionId,
+                      bonusPct: recruited.bonusPct,
+                    });
+                    setRecruitOpen(true);
+                  }}
+                >
+                  修改比例
+                </Button>
+              )}
+              {recruits.length > 0 && <div>已增员 {recruits.length} 人</div>}
+              {recruits.length > 0 && <div style={{ color: SEMANTIC.dangerMid }}>本月提奖 ¥{Number(recruitBonus[record.companionId!] || 0).toFixed(2)}</div>}
+              {!recruited && recruits.length === 0 && <Text type="secondary">-</Text>}
+            </div>
+          );
+        },
+      });
+    }
+
     // Admin/Owner only: resign action column
     if (isAdmin) {
       cols.push({
@@ -885,7 +973,7 @@ const CompanionsPage: React.FC = () => {
 
     return cols;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin]);
+  }, [isAdmin, recruitRows, recruitBonus]);
 
   // 横向滚动宽度 = 当前真正渲染出来的列宽之和（+50 是左边那根「展开」小三角列）。
   // 老板 2026-09-28：写死 1170 的话，客服端（没有「操作」列）会被硬撑到 1170，
@@ -1000,6 +1088,9 @@ const CompanionsPage: React.FC = () => {
           {/* Filter row */}
           <div style={{ marginBottom: 12 }}>
             <Space size="middle" wrap style={{ marginBottom: 8 }}>
+              {isAdmin && (
+                <Button onClick={() => { setEditingRecruit(null); recruitForm.resetFields(); setRecruitOpen(true); }}>添加增员关系</Button>
+              )}
               <Input
                 placeholder="搜索人员姓名"
                 allowClear
@@ -1015,10 +1106,10 @@ const CompanionsPage: React.FC = () => {
                 value={statusFilter}
                 onChange={setStatusFilter}
                 options={[
-                  { label: '空闲', value: 'AVAILABLE' },
-                  { label: '接单', value: 'BUSY' },
-                  { label: '娱乐', value: 'ENTERTAINMENT' },
-                  { label: '休息', value: 'RESTING' },
+                  { label: '空闲等单', value: 'AVAILABLE' },
+                  { label: '服务中', value: 'BUSY' },
+                  { label: '娱乐中', value: 'ENTERTAINMENT' },
+                  { label: '休息中', value: 'RESTING' },
                   { label: '离线', value: 'OFFLINE' },
                 ]}
               />
@@ -1058,7 +1149,7 @@ const CompanionsPage: React.FC = () => {
 
           {/* 老板 2026-09-28：这张表和员工表一样，以前没有定宽也不能横向滚，
               客服窗口（1320）里 10 列被硬挤，时间和「马凝初」这种三字名会被压成竖排。 */}
-          <Table
+          <AutoFilterTable
             className="data-table"
             columns={columns}
             dataSource={sorted}
@@ -1070,10 +1161,10 @@ const CompanionsPage: React.FC = () => {
             pagination={{
               pageSize: 20,
               showSizeChanger: true,
-              showTotal: (t) => `共 ${t} 位人员`,
+              showTotal: (t: number) => `共 ${t} 位人员`,
             }}
             expandable={{
-              expandedRowRender: (record) => <ExpandableRow record={record} />,
+              expandedRowRender: (record: any) => <ExpandableRow record={record} />,
               rowExpandable: () => true,
             }}
           />
@@ -1160,7 +1251,7 @@ const CompanionsPage: React.FC = () => {
             <Tag color="orange" style={{ margin: 0 }}>对不上（改一条记录就会自动对上）</Tag>
           )}
         </Space>
-        <Table
+        <AutoFilterTable
           rowKey="id"
           size="small"
           loading={recordsLoading}
@@ -1247,7 +1338,7 @@ const CompanionsPage: React.FC = () => {
             <Text strong style={{ display: 'block', marginTop: 12 }}>
               钱包记录（押金 / 支取 / 冻结 / 手动调整）
             </Text>
-            <Table
+            <AutoFilterTable
               rowKey="id"
               size="small"
               loading={recordsLoading}
@@ -1357,7 +1448,7 @@ const CompanionsPage: React.FC = () => {
         footer={<Button onClick={() => setFormerCompanion(null)}>关闭</Button>}
         width={760}
       >
-        <Table
+        <AutoFilterTable
           rowKey="id"
           size="small"
           loading={formerLoading}
@@ -1408,6 +1499,39 @@ const CompanionsPage: React.FC = () => {
         </Form>
       </Modal>
 
+      <Modal
+        title={editingRecruit ? '修改增员提成比例' : '添加增员关系'}
+        open={recruitOpen}
+        onOk={submitRecruit}
+        onCancel={() => { setRecruitOpen(false); setEditingRecruit(null); }}
+        okText="保存"
+        cancelText="取消"
+        confirmLoading={recruitSaving}
+      >
+        <Form form={recruitForm} layout="vertical" initialValues={{ bonusPct: 10 }}>
+          <Form.Item name="recruiterCompanionId" label="增员人（拿提成）" rules={[{ required: true, message: '选增员人' }]}>
+            <Select
+              showSearch
+              optionFilterProp="label"
+              options={companions.filter((c) => c.role === 'COMPANION').map((c) => ({ value: c.companionId!, label: c.displayName || c.username }))}
+            />
+          </Form.Item>
+          <Form.Item name="recruitedCompanionId" label="被增员人" rules={[{ required: true, message: '选被增员人' }]}>
+            <Select
+              showSearch
+              optionFilterProp="label"
+              options={companions.filter((c) => c.role === 'COMPANION').map((c) => ({ value: c.companionId!, label: c.displayName || c.username }))}
+            />
+          </Form.Item>
+          <Form.Item name="bonusPct" label="增员人提成比例（按被增员人客户实付算）" rules={[{ required: true }]}>
+            <InputNumber min={0} max={50} step={1} addonAfter="%" style={{ width: '100%' }} />
+          </Form.Item>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            10%：被增员人客户实付 10000，增员人拿 1000；被增员人的工作室比例从 40% 降到 30%，按 30% 算等级。
+          </Text>
+        </Form>
+      </Modal>
+
       <WorkRecordsDrawer
         open={!!wrCompanion}
         companionId={wrCompanion?.companionId || null}
@@ -1423,3 +1547,5 @@ const CompanionsPage: React.FC = () => {
 };
 
 export default CompanionsPage;
+
+

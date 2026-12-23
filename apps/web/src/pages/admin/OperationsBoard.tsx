@@ -1,5 +1,7 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Card, Row, Col, Tag, Progress, Table, Empty, Button, Typography, Segmented, Space, Tooltip as AntTooltip, Modal } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import {
@@ -38,12 +40,11 @@ const safeGet = async (url: string, params?: any): Promise<any> => {
 };
 
 const STATUS_META: Record<string, { label: string; color: string; bg: string }> = {
-  // 跟陪玩首页顶部的状态 Tag 用同一套颜色（老板 2026-10-18）：
-  // 接单中=红、娱乐中=金、空闲=绿、休息=橙、离线=灰。
-  BUSY: { label: '接单中', color: '#F5222D', bg: SEMANTIC.dangerSoft },
+  // 统一口径：AVAILABLE=空闲等单（还没开始服务），BUSY=服务中（有订单正在打）。
+  BUSY: { label: '服务中', color: '#F5222D', bg: SEMANTIC.dangerSoft },
   ENTERTAINMENT: { label: '娱乐中', color: '#FAAD14', bg: SEMANTIC.warningSoft },
-  AVAILABLE: { label: '空闲', color: '#52C41A', bg: SEMANTIC.successSoft },
-  RESTING: { label: '休息', color: '#FA8C16', bg: SEMANTIC.orangeSoft },
+  AVAILABLE: { label: '空闲等单', color: '#52C41A', bg: SEMANTIC.successSoft },
+  RESTING: { label: '休息中', color: '#FA8C16', bg: SEMANTIC.orangeSoft },
   OFFLINE: { label: '离线', color: TEXT.tertiary, bg: BORDER.secondary },
 };
 const ATT_ROLE_LABEL: Record<string, string> = { COMPANION: '陪玩', CS: '客服', ADMIN: '店长' };
@@ -86,11 +87,14 @@ interface Props {
 }
 
 const OperationsBoard: React.FC<Props> = ({ compact }) => {
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
+  const [lastRefreshAt, setLastRefreshAt] = useState<Date | null>(null);
   const [dash, setDash] = useState<any>(null);
   const [overview, setOverview] = useState<any>(null);
   const [trend, setTrend] = useState<any[]>([]);
   const [live, setLive] = useState<any>(null);
+  const [liveOther, setLiveOther] = useState<any>(null);
   const [personnel, setPersonnel] = useState<any[]>([]);
   const [cust, setCust] = useState<any>(null);
   const [csStats, setCsStats] = useState<any>(null);
@@ -99,18 +103,19 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
   const [bridgeLoading, setBridgeLoading] = useState(false);
   const [rankMode, setRankMode] = useState<'score' | 'revenue' | 'customer'>('score');
   // 看板区块分类：一屏只放一类，别再把所有表 / 图 / 状态墙堆在一起（老板 2026-10-19「好乱」）
-  const [boardTab, setBoardTab] = useState<'live' | 'overview' | 'daily' | 'orders' | 'customers' | 'cs'>('live');
+  const [boardTab, setBoardTab] = useState<'live' | 'liveOther' | 'overview' | 'daily' | 'orders' | 'customers' | 'cs'>('live');
   const [liveDays, setLiveDays] = useState(1);
   // 今日考勤：谁迟到、谁早退、谁没打卡（老板 2026-10-04）
   const [attendance, setAttendance] = useState<any>(null);
 
   const load = useCallback(async () => {
     const today = businessDayKeyOf();
-    const [d, o, t, l, p, c, s, att] = await Promise.all([
+    const [d, o, t, l, lo, p, c, s, att] = await Promise.all([
       safeGet('/dashboard'),
       safeGet('/dashboard/revenue-overview'),
       safeGet('/dashboard/trend', { days: 14 }),
-      safeGet('/companions/live-board', { days: liveDays }),
+      safeGet('/companions/live-board', { days: liveDays, scope: 'own' }),
+      safeGet('/companions/live-board', { days: liveDays, scope: 'other' }),
       safeGet('/personnel'),
       safeGet('/customers/board'),
       safeGet('/stats/daily', { date: today, dateFrom: today, dateTo: today }),
@@ -120,16 +125,18 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
     setOverview(o);
     setTrend(Array.isArray(t) ? t : []);
     setLive(l);
+    setLiveOther(lo);
     setPersonnel(Array.isArray(p) ? p : []);
     setCust(c);
     setCsStats(s);
     setAttendance(att);
+    setLastRefreshAt(new Date());
     setLoading(false);
   }, [liveDays]);
 
   useEffect(() => {
     load();
-    const timer = setInterval(load, 60000);
+    const timer = setInterval(load, 600000);
     return () => clearInterval(timer);
   }, [load]);
 
@@ -176,7 +183,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
   }
 
   const companions = personnel.filter((u: any) => u.role === 'COMPANION' && u.companionId);
-  const liveRows: any[] = live?.rows || [];
+  const liveRows: any[] = (boardTab === 'liveOther' ? liveOther?.rows : live?.rows) || [];
   // 双陪的两个人挨着显示，且**主陪在前、副陪在后**（老板 2026-10-18）。
   // 接口返回的行按状态/名字排，主陪和副陪中间可能夹着别人；这里重排成「主陪 → 副陪」相邻。
   const liveRowById = new Map(liveRows.map((r: any) => [r.companionId, r]));
@@ -202,7 +209,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
     displayRows.push(r);
     placed.add(r.companionId);
   }
-  const servingCount = liveRows.filter((r) => r.serving).length;
+  const servingCount = (live?.rows || []).filter((r: any) => r.serving).length;
   const counts = cust?.counts || null;
 
   // 三个排行榜（首单成功率最低 / 续单率最低 / 综合分最低）——老板要「谁的约首单率最低、还有多少没激活」。
@@ -211,9 +218,6 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
     name: u.displayName || u.username,
     tier: u.tier || 'MIDDLE',
     score: Number(u.rankScore) || 0,
-    newRate: Number(u.newRate) || 0,
-    renewRate: Number(u.renewRate) || 0,
-    repurchaseRate: Number(u.repurchaseRate) || 0,
     orders: Number(u.orderCount) || 0,
     month: Number(u.monthlyRevenue) || 0,
     online: !!u.isOnline,
@@ -229,11 +233,9 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
     e.spent += Number(r.spent) || 0;
   });
   rateList.forEach((r) => { r.customers = custByCompanion[r.id]?.count ?? 0; });
-  const kpiById = new Map(rateList.map((r) => [r.id, r]));
 
   const topByRevenue = [...rateList].sort((a, b) => b.month - a.month).slice(0, 10);
   const topByScore = [...rateList].sort((a, b) => b.score - a.score).slice(0, 10);
-  const worstByNew = [...rateList].filter((r) => r.orders > 0).sort((a, b) => a.newRate - b.newRate || a.orders - b.orders).slice(0, 10);
   const byCustomer = [...rateList].sort((a, b) => b.customers - a.customers).slice(0, 10);
   const maxRev = Math.max(1, ...topByRevenue.map((r) => r.month));
   const maxScore = Math.max(1, ...topByScore.map((r) => r.score));
@@ -242,7 +244,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
   const trendData = trend.map((t: any) => ({ date: String(t.date || '').slice(5), revenue: Number(t.revenue) || 0, orders: Number(t.orderCount) || 0 }));
   const typeBreak = overview?.typeBreakdown || {};
   const TYPE_COLORS: Record<string, string> = { NEW: '#1677ff', RENEW: '#52c41a', REPURCHASE: '#faad14', TIP: '#eb2f96' };
-  const TYPE_LABELS: Record<string, string> = { NEW: '首单', RENEW: '续单', REPURCHASE: '复购', TIP: '打赏' };
+  const TYPE_LABELS: Record<string, string> = { TIP: '打赏' };
   const periodLabel = liveDays === 1 ? '今日' : `近${liveDays}天`;
   const todayOrders: any[] = csStats?.orders || [];
   const orderStatusCounts: Record<string, number> = {};
@@ -262,11 +264,26 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
     <div>
       <PageHeader
         title="运营看板"
-        subtitle={`${compact ? '客服' : '老板 / 店长'}视角的经营总览 · 每 60 秒自动刷新（上次 ${dayjs().format('HH:mm')}）`}
+        subtitle={`${compact ? '客服' : '老板 / 店长'}视角的经营总览 · 每 10 分钟自动刷新（数据更新于 ${lastRefreshAt ? dayjs(lastRefreshAt).format('HH:mm:ss') : '—'}）`}
         extra={
           <Button icon={<ReloadOutlined />} onClick={load}>刷新</Button>
         }
       />
+
+      {!compact && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+          {[
+            { label: '派单工作台', path: '/admin/dispatch' },
+            { label: '订单管理', path: '/admin/orders' },
+            { label: '客户管理', path: '/admin/customers' },
+            { label: '客服结算', path: '/admin/finance/commission' },
+          ].map((item) => (
+            <Button key={item.path} size="small" onClick={() => navigate(item.path)} style={{ borderRadius: 8 }}>
+              {item.label}
+            </Button>
+          ))}
+        </div>
+      )}
 
       {/* 分类查看（老板 2026-10-19：「好乱，能不能分类」）：一屏只放一类，不再纵向堆七八块 */}
       <Segmented
@@ -276,6 +293,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
         onChange={(v) => setBoardTab(v as typeof boardTab)}
         options={[
           { value: 'live', label: '陪玩状态' },
+          { value: 'liveOther', label: '其他店陪玩' },
           { value: 'overview', label: '经营总览' },
           { value: 'daily', label: '每日数据' },
           { value: 'orders', label: '订单管理' },
@@ -414,7 +432,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
             </Space>
           </Card>
           <Card size="small" title="今日订单明细" style={{ marginBottom: 14 }}>
-            <Table
+            <AutoFilterTable
               size="small"
               rowKey="id"
               dataSource={todayOrders}
@@ -423,7 +441,6 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
               columns={[
                 { title: '订单号', dataIndex: 'orderCode', width: 80 },
                 { title: '游戏', dataIndex: 'gameName', width: 130 },
-                { title: '类型', dataIndex: 'type', width: 80, render: (v: string) => TYPE_LABELS[v] || v },
                 { title: '金额', dataIndex: 'amount', width: 100, render: (v: number) => yuan(v) },
                 { title: '状态', dataIndex: 'status', width: 90, render: (v: string) => <Tag color={ORDER_STATUS_META[v]?.color}>{ORDER_STATUS_META[v]?.label || v}</Tag> },
                 { title: '客服', dataIndex: 'csName', width: 100, render: (v: string) => v || '—' },
@@ -446,7 +463,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
             <Col xs={12} md={4}><StatCard label="累计游戏时长" value={counts ? `${counts.hoursTotal ?? 0} 小时` : '—'} tint="#722ED1" /></Col>
           </Row>
           <Card size="small" title="客户明细（正在打的排前面）">
-            <Table
+            <AutoFilterTable
               size="small"
               rowKey="customerId"
               pagination={{ pageSize: 10, showSizeChanger: false }}
@@ -477,11 +494,11 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
       )}
 
       {/* ── 陪玩状态墙 + 排行 / KPI（同一类：看人） ── */}
-      {boardTab === 'live' && (
+      {boardTab === 'live' || boardTab === 'liveOther' ? (
         <>
       <Card
         size="small"
-        title="陪玩状态墙（状态 · 上下班 · 接单/娱乐/空闲/休息占比 · 业绩 · 成单 · KPI）"
+        title={boardTab === 'liveOther' ? '其他店陪玩状态墙（光耀电竞 / 线上俱乐部等）' : '本店陪玩状态墙（状态 · 上下班 · 接单/娱乐/空闲/休息占比 · 业绩 · 成单 · KPI）'}
         extra={
           <Segmented
             size="small"
@@ -499,7 +516,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
         {displayRows.length ? (
           <Row gutter={[10, 10]}>
             {displayRows.map((r) => {
-              const meta = STATUS_META[r.serving ? 'BUSY' : r.online ? r.status : 'OFFLINE'] || STATUS_META.OFFLINE;
+              const meta = r.online ? (r.serving ? STATUS_META.BUSY : STATUS_META[r.status]) || STATUS_META.OFFLINE : STATUS_META.OFFLINE;
               const s = r.serving;
               const partner = s?.partnerId ? liveRowById.get(s.partnerId) : null;
               const mainName = s?.role === 'CO' ? (partner?.name || s?.partnerName || '') : (r.name || '');
@@ -507,7 +524,6 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
               const servingType = s?.partnerName || s?.partnerId
                 ? `双陪 · ${mainName}${coName ? ` + ${coName}` : ''}`
                 : s?.role === 'CO' ? '双陪' : '单陪';
-              const kpi = kpiById.get(r.companionId);
               return (
                 <Col xs={24} sm={12} md={8} lg={6} key={r.companionId}>
                   <div style={{ border: `1px solid ${meta.color}33`, borderLeft: `4px solid ${meta.color}`, background: meta.bg, borderRadius: 10, padding: '8px 10px', height: '100%' }}>
@@ -562,11 +578,6 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
                         失败原因：{r.failureReasons.map((x: any) => `${x.reason}×${x.count}`).join('；')}
                       </div>
                     ) : null}
-                    {kpi ? (
-                      <div style={{ fontSize: 10, color: TEXT.tertiary, marginTop: 3 }}>
-                        30天 KPI：首单 {pct(kpi.newRate)} · 续单 {pct(kpi.renewRate)} · 复购 {pct(kpi.repurchaseRate)}
-                      </div>
-                    ) : null}
                     {r.isBridged ? <div style={{ fontSize: 11, color: TEXT.tertiary, marginTop: 2 }}>桥接 · {r.studioName}</div> : null}
                   </div>
                 </Col>
@@ -618,57 +629,13 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
           : <Empty description="暂无数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />)}
       </Card>
 
-      {/* ── 质量榜 + 最该关注的 ── */}
-      <Row gutter={[12, 12]} style={{ marginBottom: 14, alignItems: 'stretch' }}>
-        <Col xs={24} lg={15}>
-          <Card size="small" title="陪玩 KPI（首单成功率 / 续单率 / 复购率）">
-            {rateList.length ? (
-              <Table
-                size="small"
-                rowKey="id"
-                pagination={false}
-                scroll={{ y: 340 }}
-                dataSource={[...rateList].sort((a, b) => b.score - a.score)}
-                columns={[
-                  {
-                    title: '陪玩', dataIndex: 'name', width: 120,
-                    render: (v: string, r: any) => (
-                      <Space size={4}>
-                        <span>{v}</span>
-                        <Tag color={tierMeta(r.tier).color} style={{ fontSize: 10, marginInlineEnd: 0 }}>{tierMeta(r.tier).label}</Tag>
-                        {!r.online ? <Tag style={{ fontSize: 10, marginInlineEnd: 0 }}>离线</Tag> : null}
-                      </Space>
-                    ),
-                  },
-                  {
-                    title: '综合分', dataIndex: 'score', width: 110,
-                    render: (v: number) => <Progress percent={Math.min(100, v)} size="small" strokeColor={BRAND.primary} format={() => `${v}`} />,
-                  },
-                  { title: '首单成功率', dataIndex: 'newRate', width: 100, render: (v: number) => <span style={{ color: v < 50 ? SEMANTIC.dangerDeep : '#3f8600', fontWeight: 600 }}>{pct(v)}</span> },
-                  { title: '续单率', dataIndex: 'renewRate', width: 84, render: (v: number) => pct(v) },
-                  { title: '复购率', dataIndex: 'repurchaseRate', width: 84, render: (v: number) => pct(v) },
-                  { title: '成单(30天)', dataIndex: 'orders', width: 84 },
-                  { title: '本月业绩', dataIndex: 'month', width: 96, render: (v: number) => yuan(v) },
-                  { title: '客户', dataIndex: 'customers', width: 64, render: (v: number) => `${v} 个` },
-                ]}
-              />
-            ) : <Empty description="暂无数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
-          </Card>
-        </Col>
-        <Col xs={24} lg={9}>
-          <Card size="small" title="最该盯的（首单成功率最低）" style={{ marginBottom: 12 }}>
-            {worstByNew.length ? worstByNew.map((r) => (
-              <RankBar key={r.id} name={r.name} value={r.newRate} max={100} text={`${pct(r.newRate)} · ${r.orders}单`} color={r.newRate < 50 ? SEMANTIC.dangerDeep : '#faad14'} />
-            )) : <Empty description="暂无数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
-          </Card>
-        </Col>
-      </Row>
+      
         </>
-      )}
+      ) : null}
 
       {/* ── 今日考勤（迟到 / 早退 / 未打卡） ── */}
       {boardTab === 'live' && attRows.length ? (
-        <Card size="small" title="🕘 今日考勤（迟到 / 早退 / 未打卡）" style={{ marginBottom: 14 }}>
+        <Card size="small" title="今日考勤（迟到 / 早退 / 未打卡）" style={{ marginBottom: 14 }}>
           <Space size={18} wrap style={{ marginBottom: 8 }}>
             {Object.entries(attendance?.roles || {}).map(([role, r]: any) => (
               <Text key={role} style={{ fontSize: 12 }}>
@@ -687,7 +654,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
               </Text>
             ))}
           </Space>
-          <Table
+          <AutoFilterTable
             size="small"
             rowKey={(r: any) => `${r.roleKey}-${r.id}`}
             pagination={false}
@@ -734,7 +701,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
             <Col xs={12} md={6}><StatCard label="桥接单" value={`${csStats.summary?.bridgeCount ?? 0} 单`} sub={yuan(csStats.summary?.bridgeAmount)} tint="#EB2F96" /></Col>
           </Row>
           <Card size="small" title="客服管理 · 今日发单">
-            <Table
+            <AutoFilterTable
               size="small"
               rowKey={(r: any) => r.csUserId}
               pagination={false}
@@ -794,7 +761,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
                 桥接 {orderRows.length} 单 · 合计 {yuan(bridgeDetail.total)}
               </Text>
               {bridgeLoading ? <Text type="secondary">正在拉客服微信收款数据…</Text> : null}
-              <Table
+              <AutoFilterTable
                 size="small"
                 rowKey="wechat"
                 pagination={false}
@@ -807,7 +774,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
                   { title: '该微信当前余额', dataIndex: 'balance', width: 130, render: (v: number | null) => (v == null ? '—' : yuan(v)) },
                 ]}
               />
-              <Table
+              <AutoFilterTable
                 size="small"
                 rowKey="id"
                 pagination={false}
@@ -832,3 +799,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
 };
 
 export default OperationsBoard;
+
+
+
+

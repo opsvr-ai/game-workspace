@@ -40,6 +40,7 @@ const STATUS: Record<string, { color: string; label: string }> = {
   PENDING: { color: 'gold', label: '待审核' },
   APPROVED: { color: 'green', label: '已采纳' },
   REJECTED: { color: 'red', label: '已驳回' },
+  PARTIAL: { color: 'orange', label: '部分通过' },
 };
 
 const BattleScreenshotsPage: React.FC = () => {
@@ -48,6 +49,7 @@ const BattleScreenshotsPage: React.FC = () => {
   const [customerId, setCustomerId] = useState<string | undefined>();
   const [submitting, setSubmitting] = useState(false);
   const [items, setItems] = useState<BattleScreenshot[]>([]);
+  const [material, setMaterial] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const user = useAuthStore((s) => s.user);
   const [currentStatus, setCurrentStatus] = useState('AVAILABLE');
@@ -118,6 +120,7 @@ const BattleScreenshotsPage: React.FC = () => {
 
   useEffect(() => {
     fetchItems();
+    battleScreenshotsApi.materialPoints().then(({ data }) => setMaterial(data?.data ?? null)).catch(() => {});
     customersApi
       .list()
       .then(({ data }: any) => setCustomers(data?.data ?? []))
@@ -177,7 +180,29 @@ const BattleScreenshotsPage: React.FC = () => {
 
   return (
     <div>
-      <PageHeader title="战绩图上传" subtitle="上传你的高光战绩图，审核采纳后可为综合评分加分（作为小红书素材）" />
+      <PageHeader title="战绩图上传" subtitle="所有等级都不强制上传；被采纳 6 张 = 每天多 1 个抢单名额（审核通过后自动算素材分）" />
+      <Card size="small" style={{ marginBottom: 16 }}>
+        <Space align="center" wrap>
+          <Text strong>被采纳 {material?.approved ?? 0} 张 · 素材分 {material?.points ?? 0}</Text>
+          <Text type="secondary">被采纳 6 张 = 每天多 1 个抢单名额 · 已兑换 {material?.exchanges ?? 0} 次</Text>
+          <Button
+            type="primary"
+            disabled={!material || material.points < 6 || material.todayExchanges >= 2}
+            onClick={async () => {
+              try {
+                const { data } = await battleScreenshotsApi.exchangeQuota();
+                setMaterial(data?.data ?? null);
+                message.success('已兑换 1 个抢单名额');
+              } catch (e: any) {
+                message.error(e?.response?.data?.message || '兑换失败');
+              }
+            }}
+          >
+            6 素材分兑换 1 个名额
+          </Button>
+          <Text type="secondary">每天最多兑换 2 个，月底清零</Text>
+        </Space>
+      </Card>
       <Card size="small" style={{ marginBottom: 16 }}>
         <Space direction="vertical" style={{ width: '100%' }} size={12}>
           <Space>
@@ -238,7 +263,7 @@ const BattleScreenshotsPage: React.FC = () => {
               : `提交审核（${files.length} 张）`}
           </Button>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            当前状态：{currentStatus === 'AVAILABLE' ? '空闲' : '服务中'}
+            当前状态：{currentStatus === 'AVAILABLE' ? '空闲等单' : '服务中'}
             {pendingCount > 0 ? `，已暂存 ${pendingCount} 组，空闲后自动上传` : '，提交后立即上传'}
           </Text>
         </Space>

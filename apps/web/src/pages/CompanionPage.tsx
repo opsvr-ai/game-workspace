@@ -1,3 +1,4 @@
+import AutoFilterTable from '../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002
 import React, { useState, useEffect, useCallback } from 'react';
 import {
@@ -28,6 +29,7 @@ import { companionsApi } from '../api/companions';
 import { customersApi } from '../api/customers';
 import OrderNotifySettingsPanel from '../components/OrderNotifySettingsPanel';
 import { useAuthStore } from '../stores/authStore';
+import { isCompanionUpdating } from '../utils/companionUpdate';
 import http from '../api/client';
 import { companionStatusConfig } from '../constants';
 import { ORDER_FIELD_LABELS } from '../constants/orderFields';
@@ -88,6 +90,7 @@ const CompanionPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   const [wallet, setWallet] = useState<any>(null);
+  const [referralBonus, setReferralBonus] = useState<any>(null);
   const [walletLoading, setWalletLoading] = useState(true);
   const [withdrawVisible, setWithdrawVisible] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState<number>(0);
@@ -110,6 +113,10 @@ const CompanionPage: React.FC = () => {
     try {
       const { data: res } = await companionsApi.wallet();
       setWallet(res.data);
+      try {
+        const b = await http.get('/companions/me/referral-bonus');
+        setReferralBonus((b.data as any)?.data || null);
+      } catch { /* 没有增员关系就不显示 */ }
     } catch (e) {
       console.error('Wallet fetch error', e);
     } finally {
@@ -234,10 +241,15 @@ const CompanionPage: React.FC = () => {
 
 
   const switchStatus = async (status: string) => {
+    // 更新期间点「空闲（接单）/ 娱乐」：只提醒正在更新，不切模式，等更新完成后再进入。
+    if (isCompanionUpdating() && (status === 'AVAILABLE' || status === 'ENTERTAINMENT')) {
+      message.warning('正在更新');
+      return;
+    }
     try {
       const { data: res } = await companionsApi.updateStatus(user?.companionId ?? '', status);
       if (res.data?.alreadyInStatus) {
-        const labels: Record<string, string> = { AVAILABLE: '空闲', BUSY: '接单', ENTERTAINMENT: '娱乐', RESTING: '休息' };
+        const labels: Record<string, string> = { AVAILABLE: '空闲等单', BUSY: '服务中', ENTERTAINMENT: '娱乐中', RESTING: '休息中' };
         message.info(`你已经是「${labels[status] || status}」状态，无需重复点击`);
         return;
       }
@@ -369,7 +381,7 @@ const CompanionPage: React.FC = () => {
                 icon={IconSearch}
                 onClick={() => switchStatus('AVAILABLE')}
               >
-                空闲
+                空闲等单
               </Button>
               <Button
                 type={data.currentStatus === 'RESTING' ? 'primary' : 'default'}
@@ -460,9 +472,6 @@ const CompanionPage: React.FC = () => {
                 { title: '📆 全月', stats: data?.orderStats, revenue: data?.monthRevenue },
               ].map(({ title, stats, revenue }) => {
                 const pieData = [
-                  { key: 'NEW', name: '首单', color: '#2563EB' },
-                  { key: 'RENEW', name: '续单', color: SEMANTIC.success },
-                  { key: 'REPURCHASE', name: '复购', color: '#722ed1' },
                   { key: 'TIP', name: '礼物', color: '#fa8c16' },
                 ]
                   .map((t) => ({
@@ -532,7 +541,7 @@ const CompanionPage: React.FC = () => {
               <span>
                 🏆 实力排行
                 <Text type="secondary" style={{ fontSize: 10, marginLeft: 8 }}>
-                  续单×2+复购×3+礼物×2−首单×0.5
+                  客户利润评分
                 </Text>
               </span>
             }
@@ -545,9 +554,6 @@ const CompanionPage: React.FC = () => {
                   <tr style={{ color: '#999', borderBottom: '1px solid #f0f0f0' }}>
                     <th style={{ textAlign: 'left', padding: 2 }}>陪玩</th>
                     <th style={{ padding: 2 }}>业绩</th>
-                    <th style={{ padding: 2 }}>首单</th>
-                    <th style={{ padding: 2 }}>续单</th>
-                    <th style={{ padding: 2 }}>复购</th>
                     <th style={{ padding: 2 }}>礼物</th>
                     <th style={{ textAlign: 'right', padding: 2 }}>评分</th>
                   </tr>
@@ -565,24 +571,6 @@ const CompanionPage: React.FC = () => {
                         </td>
                         <td style={{ color: BRAND.primary, fontWeight: 500, textAlign: 'center' }}>
                           ¥{(r.totalAmount || 0).toFixed(0)}
-                        </td>
-                        <td style={{ textAlign: 'center' }}>
-                          <Tag
-                            color={r.newRate > 50 ? 'red' : r.newRate > 30 ? 'orange' : 'default'}
-                            style={{ fontSize: 10, margin: 0 }}
-                          >
-                            {r.newRate || 0}%
-                          </Tag>
-                        </td>
-                        <td style={{ textAlign: 'center' }}>
-                          <Tag color={r.renewRate > 20 ? 'green' : 'default'} style={{ fontSize: 10, margin: 0 }}>
-                            {r.renewRate || 0}%
-                          </Tag>
-                        </td>
-                        <td style={{ textAlign: 'center' }}>
-                          <Tag color={r.repurchaseRate > 15 ? 'green' : 'default'} style={{ fontSize: 10, margin: 0 }}>
-                            {r.repurchaseRate || 0}%
-                          </Tag>
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <Tag color={r.tipRatio > 10 ? 'gold' : 'default'} style={{ fontSize: 10, margin: 0 }}>
@@ -671,7 +659,7 @@ const CompanionPage: React.FC = () => {
               </Card>
             );
           return (
-            <Table
+            <AutoFilterTable
               size="small"
               dataSource={pendingCustomers.slice(0, 5)}
               rowKey="id"
@@ -716,7 +704,7 @@ const CompanionPage: React.FC = () => {
                   </Button>
                 )}
               />
-            </Table>
+            </AutoFilterTable>
           );
         })()}
       </Spin>
@@ -729,6 +717,12 @@ const CompanionPage: React.FC = () => {
           总业绩 ¥{(wallet?.totalRevenue ?? 0).toFixed(0)} · 可支取 ¥{(wallet?.withdrawable ?? 0).toFixed(0)} · 押金 ¥
           {(wallet?.deposit ?? 0).toFixed(0)}
         </Text>
+        {referralBonus && Number(referralBonus.totalBonusYuan || 0) > 0 && (
+          <>
+            <br />
+            <Text type="success">本月增员提奖 ¥{Number(referralBonus.totalBonusYuan).toFixed(2)}</Text>
+          </>
+        )}
         <br />
         <Button
           type="primary"
@@ -830,3 +824,7 @@ const CompanionPage: React.FC = () => {
 };
 
 export default CompanionPage;
+
+
+
+

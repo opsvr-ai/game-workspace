@@ -1,5 +1,5 @@
 // craftsman-ignore: TS001,TS002
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { Layout, Menu, Button, Typography, Space, Tag, Badge } from 'antd';
 import type { MenuProps } from 'antd';
@@ -13,7 +13,7 @@ import { ChatProvider } from '../components/chat/ChatProvider';
 import { commander } from '../styles/commander';
 import { installShellMenuCss } from '../styles/shellMenuCss';
 import { installUnloadGuard, isAnyBusy } from '../utils/busyGuard';
-import { installCompanionUpdateClickGuard } from '../utils/companionUpdate';
+import { installCompanionUpdateClickGuard, setDesktopUpdateState } from '../utils/companionUpdate';
 // FloatingChatWidget removed — redundant with bell notification
 import NotificationPanel from '../components/shell/NotificationPanel';
 import NoticePathBanner from '../components/shell/NoticePathBanner';
@@ -28,6 +28,7 @@ import SalaryDetailModal from '../components/SalaryDetailModal';
 import GrabSuccessModal from '../components/GrabSuccessModal';
 import { BG, BRAND, SEMANTIC, TEXT } from '../styles/tokens';
 import { installWindowNavListener } from '../utils/windowNav';
+import { ordersApi } from '../api/orders';
 import { notifyNotice } from '../utils/notice';
 import { roleLabels, IconLogout, IconFold, IconUnfold } from '../config/roleMenus';
 // Chat 3.0: playMessageSound + chatApi now handled by ChatProvider
@@ -62,6 +63,28 @@ const AppLayout: React.FC = () => {
   // 想彻底不刷，等客户端那一版（刷前先问页面 / 唤醒不再硬刷）发出去，见 CHANGELOG。
   useEffect(() => installUnloadGuard(), []);
   useEffect(() => installCompanionUpdateClickGuard(), []);
+  // 订阅陪玩端静默更新状态：更新进行中点接单/娱乐统一提示「正在更新」。
+  useEffect(() => {
+    const api = (window as any).electronAPI;
+    if (!api) return;
+    let cancelled = false;
+    let off: any = null;
+    try {
+      void api.getUpdateState?.().then((s: any) => { if (!cancelled) setDesktopUpdateState(s); }).catch(() => {});
+      off = api.onUpdateState?.((s: any) => setDesktopUpdateState(s));
+    } catch { /* 老客户端没有更新状态通道，退回前端热更倒计时保护 */ }
+    return () => {
+      cancelled = true;
+      try { off?.(); } catch {}
+    };
+  }, []);
+  // Electron 客户端里所有表格内容统一居中（网页后台保持原样，避免影响管理端其他页面）
+  useEffect(() => {
+    const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
+    if (!isElectron) return undefined;
+    document.body.classList.add('electron-table-center');
+    return () => document.body.classList.remove('electron-table-center');
+  }, []);
 
   // 浏览器/网页端自动跟进前端版本：登录后每分钟问一次，版号变了自动刷新。
   // 以前只有陪玩端主进程会 reload，管理员在浏览器里开着旧 tab 会一直看到旧页面。
@@ -249,6 +272,43 @@ const AppLayout: React.FC = () => {
   // 语音通话：必须和 useSocket 在同一个组件里、按「先连 socket 再注册来电监听」的原顺序调用。
   const vc = useVoiceCall(voiceSocketRef);
 
+  // 工作记录截图自动恢复：客户端重启、网页刷新/重新登录、或从订单页开始单陪漏调 sessionWatch 时，
+  // 只要服务端还有我正在进行中的服务，就重新通知客户端开始截图。
+  // 同一个 session 只通知一次，避免定时轮询反复重置截图计时器。
+  const lastCaptureWatchRef = useRef<string>('');
+  useEffect(() => {
+    if (user?.role !== 'COMPANION') {
+      lastCaptureWatchRef.current = '';
+      return;
+    }
+    let cancelled = false;
+    const watchActiveSession = async () => {
+      try {
+        const res: any = await ordersApi.myActiveSession();
+        const active = res?.data?.data ?? res?.data ?? null;
+        const sid = active?.id ? String(active.id) : '';
+        if (!cancelled && sid && lastCaptureWatchRef.current !== sid) {
+          lastCaptureWatchRef.current = sid;
+          try { (window as any).electronAPI?.sessionWatch?.(sid); } catch { /* ignore */ }
+        }
+      } catch {
+        /* 网络抖动：下一轮再试 */
+      }
+    };
+    void watchActiveSession();
+    const timer = window.setInterval(() => { void watchActiveSession(); }, 30 * 1000);
+    const onStarted = () => { void watchActiveSession(); };
+    const onVisible = () => { if (document.visibilityState === 'visible') void watchActiveSession(); };
+    window.addEventListener('chunlv:service-started', onStarted);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('chunlv:service-started', onStarted);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [user?.role, user?.companionId]);
+
   // 通知自检入口：排查「铃铛里没收到通知」时不用去造真实订单，
   // 在控制台执行 window.__chunlvNotice({ title: '测试', desc: '随便写' }) 就能验证铃铛。
   useEffect(() => {
@@ -322,11 +382,11 @@ const AppLayout: React.FC = () => {
           collapsed={collapsed}
           onCollapse={setCollapsed}
           trigger={null}
-          width={216}
-          collapsedWidth={48}
+          width={232}
+          collapsedWidth={56}
           style={{
-            background: commander.background,
-            borderRight: '1px solid rgba(255,255,255,0.08)',
+            background: '#ffffff',
+            borderRight: '1px solid #eef0f5',
             height: '100vh',
             position: 'sticky',
             top: 0,
@@ -336,11 +396,32 @@ const AppLayout: React.FC = () => {
             overflow: 'hidden',
           }}
         >
+          <div
+            style={{
+              height: 64,
+              flexShrink: 0,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 9,
+              padding: collapsed ? '0 0 0 17px' : '0 18px',
+              borderBottom: '1px solid #f2f3f7',
+            }}
+          >
+            <span style={{ fontSize: 22, lineHeight: 1 }}>⚡</span>
+            {!collapsed && (
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 15, fontWeight: 800, color: '#242938', letterSpacing: 0.2 }}>
+                  蠢驴电竞
+                </div>
+                <div style={{ fontSize: 10, color: '#9aa1b2', marginTop: 1 }}>CHUNLV ESPORTS</div>
+              </div>
+            )}
+          </div>
           {/* 导航菜单 */}
           <div style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
             <Menu
               mode="inline"
-              theme="dark"
+              theme="light"
               inlineIndent={16}
               selectedKeys={selectedKeys}
               defaultOpenKeys={menuItems.filter((m: any) => m.children).map((m: any) => m.key)}
@@ -349,9 +430,7 @@ const AppLayout: React.FC = () => {
               style={{
                 background: 'transparent',
                 border: 'none',
-                marginTop: 8,
-                // 菜单比窗口高时可以往下滚（外层是 flex:1 + overflow:auto），底部留点空隙
-                paddingBottom: 12,
+                padding: '10px 8px 16px',
               }}
             />
           </div>
@@ -373,17 +452,17 @@ const AppLayout: React.FC = () => {
               // 左侧（折叠 / 门店名 / 消息）自然并排，右侧那一组靠 marginLeft:auto 顶到最右。
               // 以前用 space-between，中间那个「消息」按钮会被甩到整条栏的正中间悬着。
               gap: 12,
-              borderBottom: '1px solid rgba(255,255,255,0.08)',
+              borderBottom: '1px solid #eef0f5',
               zIndex: 1,
               height: 56,
-              background: 'linear-gradient(90deg, rgba(11,16,36,0.98), rgba(19,11,46,0.98))',
+              background: '#ffffff',
             }}
           >
             <Button
               type="text"
               icon={collapsed ? IconUnfold : IconFold}
               onClick={() => setCollapsed(!collapsed)}
-              style={{ color: commander.textSecondary }}
+              style={{ color: '#5c6476' }}
             />
             {/* 当前门店 / 俱乐部：混店操作时一眼知道自己在哪家（老板自己没绑店，就不显示） */}
             {studioBrand?.name && <span className="app-brand-chip">{studioBrand.name}</span>}
@@ -412,7 +491,7 @@ const AppLayout: React.FC = () => {
                       ? `消息未读 ${totalUnread} 条 · ${messagePanelCollapsed ? '点这里显示消息栏' : '点这里隐藏消息栏'}`
                       : messagePanelCollapsed ? '显示消息栏' : '隐藏消息栏'
                   }
-                  style={{ color: totalUnread > 0 ? SEMANTIC.danger : (messagePanelCollapsed ? commander.textSecondary : BRAND.primary) }}
+                  style={{ color: totalUnread > 0 ? SEMANTIC.danger : (messagePanelCollapsed ? '#5c6476' : BRAND.primary) }}
                 />
               </div>
             </Badge>
@@ -450,7 +529,7 @@ const AppLayout: React.FC = () => {
                       borderRadius: 20,
                       transition: 'background 0.2s',
                     }}
-                    onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255,255,255,0.08)')}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = '#f5f5fb')}
                     onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
                   >
                     <div style={{ position: 'relative', flexShrink: 0 }}>
@@ -474,9 +553,9 @@ const AppLayout: React.FC = () => {
                         )}
                       </div>
                     </div>
-                    <Text style={{ color: commander.textPrimary, fontWeight: 500 }}>{user.displayName || user.username}</Text>
+                    <Text style={{ color: TEXT.primary, fontWeight: 500 }}>{user.displayName || user.username}</Text>
                   </div>
-                  <Text style={{ color: commander.cyan, fontSize: 12, fontWeight: 600 }}>{roleLabels[user.role]}</Text>
+                  <Text style={{ color: BRAND.primary, fontSize: 12, fontWeight: 600 }}>{roleLabels[user.role]}</Text>
                   {isCsClient && (
                     <Tag color="cyan" style={{ marginInlineEnd: 0, fontWeight: 600 }}>
                       客服端
@@ -500,7 +579,7 @@ const AppLayout: React.FC = () => {
                 </>
               )}
               {user?.role !== 'COMPANION' && (
-                <Button type="text" icon={IconLogout} onClick={handleLogout} style={{ color: commander.textSecondary }}>
+                <Button type="text" icon={IconLogout} onClick={handleLogout} style={{ color: '#5c6476' }}>
                   退出
                 </Button>
               )}
@@ -513,7 +592,7 @@ const AppLayout: React.FC = () => {
             style={{
               margin: isCompact ? 10 : 20,
               padding: isCompact ? 12 : 20,
-              background: BG.container,
+              background: '#f7f8fb',
               borderRadius: 12,
               minHeight: 280,
               overflow: 'auto',

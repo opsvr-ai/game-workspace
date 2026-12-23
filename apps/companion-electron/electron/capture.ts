@@ -1,5 +1,6 @@
 // craftsman-ignore: TS001,TS003
-// 工作记录截图：服务期间截图仅存本地（不占网络），服务结束后批量上传
+// 工作记录截图：服务期间每拍一张就后台上传（留本地直到成功），避免蓝屏/崩溃后整段证据丢失。
+// 上传失败自动保留本地，下一张/结束时重试；服务结束后再补传剩余文件并生成合并长图。
 import { desktopCapturer, app } from 'electron';
 import path from 'path';
 import fs from 'fs';
@@ -13,7 +14,7 @@ let flushing = false;
 let paused = false;
 
 // 暂停期间加密截图间隔（分钟）：验证陪玩是否真的在等，而不是偷偷打单
-const PAUSE_INTERVAL_MINUTES = 2;
+const PAUSE_INTERVAL_MINUTES = 1;
 
 const DEFAULT_CAPTURE_CONFIG = {
   intervalMinMinutes: 12,
@@ -77,6 +78,9 @@ async function takeShot(): Promise<void> {
     const name = fmtName(new Date()).replace('.jpg', black ? '_black.jpg' : '.jpg');
     fs.writeFileSync(path.join(dir, name), jpeg);
     log(`saved ${name} size=${jpeg.length} black=${black}`);
+    // 立即后台上传这一张（成功后删除本地）。原先攒到服务结束才传，蓝屏/断电就全丢。
+    const sid = sessionId;
+    if (sid) void flushUploadFor(sid);
   } catch (err: any) {
     log('shot error: ' + (err.message || err));
   } finally {
@@ -135,6 +139,12 @@ export async function startCapture(sid: string): Promise<void> {
   // 首张延迟（默认 1-3 分钟，刚开局截图无意义）
   const firstDelay = (captureConfig.firstDelayMinMinutes + Math.random() * (captureConfig.firstDelayMaxMinutes - captureConfig.firstDelayMinMinutes)) * 60 * 1000;
   timer = setTimeout(takeShot, firstDelay);
+}
+
+/** 到点后由服务端提醒：立即补拍一张，专门抓超时继续打单。 */
+export function captureNow(): void {
+  if (!sessionId) return;
+  void takeShot();
 }
 
 /** 点暂停：立即截一张 + 之后按加密间隔继续截，用于核对是否真在等待 */
@@ -208,8 +218,23 @@ export async function stopCaptureAndFlush(): Promise<void> {
   log('flush done');
 }
 
-/** 对指定 session 批量上传本地截图，成功后删除 */
+/** 对指定 session 批量上传本地截图，成功后删除。串行排队，避免上一轮未传完就并发。 */
+let uploadQueue: Promise<void> | null = null;
 async function flushUploadFor(sid: string): Promise<void> {
+  while (uploadQueue) {
+    try { await uploadQueue; } catch { /* ignore */ }
+  }
+  const task = flushUploadForOnce(sid);
+  const tracked = task.catch(() => {});
+  uploadQueue = tracked;
+  try {
+    await task;
+  } finally {
+    if (uploadQueue === tracked) uploadQueue = null;
+  }
+}
+
+async function flushUploadForOnce(sid: string): Promise<void> {
   const dir = localDir(sid);
   try {
     const token = store.get('token') as string;

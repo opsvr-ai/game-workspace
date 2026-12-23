@@ -48,7 +48,7 @@ const StartServiceModal: React.FC<Props> = ({ open, orderId, customerId, gameNam
 
   const loadCompanions = async () => {
     try {
-      const { data } = await companionsApi.list({ includeBridged: true });
+      const { data } = await companionsApi.list({ includeBridged: true, includeOnline: true });
       setCompanions(data.data || []);
     } catch {
       setCompanions([]);
@@ -81,7 +81,7 @@ const StartServiceModal: React.FC<Props> = ({ open, orderId, customerId, gameNam
     if (starting) return; // 防连点：同一张单第二次点击直接忽略
     if (!orderId && !customerId) return;
     if (isCompanionUpdateScheduled()) {
-      message.warning('软件正在更新，请稍等');
+      message.warning('正在更新');
       return;
     }
     if (!claimDuration || claimDuration <= 0) return message.warning('请填写有效时长');

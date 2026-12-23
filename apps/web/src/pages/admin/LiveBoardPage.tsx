@@ -81,10 +81,10 @@ const REFRESH_MS = 15_000;
 type Bucket = 'serving' | 'entertainment' | 'available' | 'resting' | 'other' | 'offline';
 
 const BUCKET_META: Array<{ key: Bucket; label: string; dot: string; color: string; bg: string }> = [
-  { key: 'serving', label: '接单中', dot: SEMANTIC.danger, color: SEMANTIC.dangerStrong, bg: BG.error },
+  { key: 'serving', label: '服务中', dot: SEMANTIC.danger, color: SEMANTIC.dangerStrong, bg: BG.error },
   { key: 'entertainment', label: '娱乐中', dot: SEMANTIC.warning, color: SEMANTIC.warningDeep, bg: '#FFFBEB' },
-  { key: 'available', label: '空闲', dot: '#22C55E', color: SEMANTIC.successDeep, bg: SEMANTIC.successSoft },
-  { key: 'resting', label: '休息', dot: '#F97316', color: SEMANTIC.orangeDeeper, bg: SEMANTIC.orangeSoft },
+  { key: 'available', label: '空闲等单', dot: '#22C55E', color: SEMANTIC.successDeep, bg: SEMANTIC.successSoft },
+  { key: 'resting', label: '休息中', dot: '#F97316', color: SEMANTIC.orangeDeeper, bg: SEMANTIC.orangeSoft },
   { key: 'offline', label: '离线', dot: TEXT.tertiary, color: TEXT.secondary, bg: BG.base },
 ];
 

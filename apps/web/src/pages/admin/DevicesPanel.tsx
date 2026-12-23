@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -26,6 +27,28 @@ import { SEMANTIC } from '../../styles/tokens';
 import ManagedPcPanel from './ManagedPcPanel';
 
 const { Text, Paragraph } = Typography;
+
+/** 「磁盘管理」（店长可操作）：查询磁盘 / 一键准备扩容环境。 */
+// 查询：卷 + 磁盘摘要（只读）
+const DISK_INFO_CMD = [
+  'Get-Volume | Where-Object { $_.DriveLetter } | Sort-Object DriveLetter | ForEach-Object { $_.DriveLetter + ": 总" + [math]::Round($_.Size/1GB,1) + "G 剩余" + [math]::Round($_.SizeRemaining/1GB,1) + "G " + $_.FileSystem }',
+  'Get-Disk | ForEach-Object { "磁盘" + $_.Number + " " + $_.FriendlyName + " " + $_.PartitionStyle + " " + [math]::Round($_.Size/1GB,1) + "G" }',
+].join('; ');
+
+// 准备：装 ADK 部署工具 + WinPE 组件（DiskGenius 移动分区时必须）、下载 DiskGenius 绿色版、建桌面快捷方式。
+// 全部是「装工具」，不动任何分区 —— 真正的分区调整仍需在 DiskGenius 界面里点。
+const DISK_PREP_CMD = [
+  '$d="C:\\Temp\\adk"; New-Item -ItemType Directory -Force -Path $d | Out-Null',
+  'if (-not (Test-Path "$d\\adksetup.exe")) { Invoke-WebRequest "https://go.microsoft.com/fwlink/?linkid=2120254" -OutFile "$d\\adksetup.exe" -UseBasicParsing }',
+  'if (-not (Test-Path "$d\\adkwinpesetup.exe")) { Invoke-WebRequest "https://go.microsoft.com/fwlink/?linkid=2120253" -OutFile "$d\\adkwinpesetup.exe" -UseBasicParsing }',
+  'if (-not (Test-Path "C:\\Temp\\DG\\DiskGenius\\DiskGenius.exe")) { New-Item -ItemType Directory -Force -Path "C:\\Temp\\DG" | Out-Null; Invoke-WebRequest "https://download_cn.eassos.com/DG6201829_x64.zip" -OutFile "C:\\Temp\\DG.zip" -UseBasicParsing; Expand-Archive "C:\\Temp\\DG.zip" -DestinationPath "C:\\Temp\\DG" -Force }',
+  '$ws = New-Object -ComObject WScript.Shell; $lnk = $ws.CreateShortcut("C:\\Users\\Public\\Desktop\\DiskGenius.lnk"); $lnk.TargetPath = "C:\\Temp\\DG\\DiskGenius\\DiskGenius.exe"; $lnk.Save()',
+  'Start-Process "$d\\adksetup.exe" -ArgumentList "/quiet","/features","OptionId.DeploymentTools","/norestart","/ceip","off"',
+  'Start-Sleep -Seconds 5',
+  'Start-Process "$d\\adkwinpesetup.exe" -ArgumentList "/quiet","/features","OptionId.WindowsPreinstallationEnvironment","/norestart","/ceip","off"',
+  '"已开始后台安装：ADK 部署工具 + WinPE 组件 + DiskGenius（约 10 分钟）。装完再点一次「准备扩容环境」确认状态。"',
+].join('; ');
+
 
 /**
  * 「电脑」—— 老板 2026-10-07 第三次合并的结果。
@@ -197,6 +220,9 @@ const DevicesPanel: React.FC = () => {
   const [reportLoading, setReportLoading] = useState(false);
   const [shellOpen, setShellOpen] = useState(false);
   const [shellForm] = Form.useForm();
+  const [diskOpen, setDiskOpen] = useState(false);
+  const [diskText, setDiskText] = useState('');
+  const [diskLoading, setDiskLoading] = useState(false);
 
   const [pushing, setPushing] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
@@ -488,6 +514,51 @@ const DevicesPanel: React.FC = () => {
       message.error(e?.response?.data?.message || '派发失败');
     } finally {
       setBusy((p) => ({ ...p, [active.machineId]: false }));
+    }
+  };
+
+  const runShellAndWait = async (machineId: string, command: string, timeoutSec = 90): Promise<string> => {
+    const { data } = await machineApi.shell(machineId, command);
+    const taskId = (data as any)?.data?.id;
+    if (!taskId) throw new Error('派发失败');
+    const started = Date.now();
+    while (Date.now() - started < timeoutSec * 1000) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const { data: t } = await machineApi.tasks(machineId, 10);
+      const list: MachineTask[] = (t as any)?.data ?? [];
+      const task = list.find((x) => x.id === taskId);
+      if (task && (task.status === 'done' || task.status === 'failed')) {
+        if (task.status === 'failed') return '执行失败：' + (task.error || '客户端没回报');
+        const { data: rep } = await machineApi.report(taskId);
+        return String((rep as any)?.data?.text || '（没有输出）');
+      }
+    }
+    return '任务已派发，客户端还没回报（可能不在线）。稍后点「刷新」再看记录。';
+  };
+
+  const diskQuery = async () => {
+    if (!active) return;
+    setDiskLoading(true);
+    setDiskText('正在查询…');
+    try {
+      setDiskText(await runShellAndWait(active.machineId, DISK_INFO_CMD, 60));
+    } catch (e: any) {
+      setDiskText('失败：' + (e?.response?.data?.message || e?.message || '未知错误'));
+    } finally {
+      setDiskLoading(false);
+    }
+  };
+
+  const diskPrep = async () => {
+    if (!active) return;
+    setDiskLoading(true);
+    setDiskText('正在下发安装任务（ADK / WinPE / DiskGenius，约 10 分钟）…');
+    try {
+      setDiskText(await runShellAndWait(active.machineId, DISK_PREP_CMD, 150));
+    } catch (e: any) {
+      setDiskText('失败：' + (e?.response?.data?.message || e?.message || '未知错误'));
+    } finally {
+      setDiskLoading(false);
     }
   };
 
@@ -888,7 +959,7 @@ const DevicesPanel: React.FC = () => {
       label: '客户端版本上报（客服端 / 陪玩端账号，共 ' + csVersionStatus.length + ' 条）',
       children: (
         <div>
-          <Table
+          <AutoFilterTable
             rowKey='userId'
             dataSource={csVersionStatus}
             size='small'
@@ -1061,10 +1132,10 @@ const DevicesPanel: React.FC = () => {
           value={statusFilter}
           onChange={setStatusFilter}
           options={[
-            { label: '空闲', value: 'AVAILABLE' },
-            { label: '接单', value: 'BUSY' },
-            { label: '娱乐', value: 'ENTERTAINMENT' },
-            { label: '休息', value: 'RESTING' },
+            { label: '空闲等单', value: 'AVAILABLE' },
+            { label: '服务中', value: 'BUSY' },
+            { label: '娱乐中', value: 'ENTERTAINMENT' },
+            { label: '休息中', value: 'RESTING' },
             { label: '离线', value: 'OFFLINE' },
           ]}
         />
@@ -1204,6 +1275,13 @@ const DevicesPanel: React.FC = () => {
               >
                 下发指令
               </Button>
+              <Button
+                icon={<DesktopOutlined />}
+                disabled={!active.diagnosable}
+                onClick={() => { setDiskText(''); setDiskOpen(true); void diskQuery(); }}
+              >
+                磁盘管理
+              </Button>
               <Button icon={<ReloadOutlined />} onClick={() => void loadTasks(active)}>刷新</Button>
             </Space>
           )
@@ -1285,6 +1363,41 @@ const DevicesPanel: React.FC = () => {
       </Modal>
 
       <Modal
+        title={active ? '磁盘管理 · ' + active.label : '磁盘管理'}
+        open={diskOpen}
+        onCancel={() => setDiskOpen(false)}
+        footer={null}
+        width={780}
+      >
+        <Space direction='vertical' style={{ width: '100%' }}>
+          <Space>
+            <Button loading={diskLoading} onClick={() => void diskQuery()}>查询磁盘</Button>
+            <Button loading={diskLoading} onClick={() => void diskPrep()}>准备扩容环境</Button>
+          </Space>
+          <Paragraph>
+            <pre style={{ maxHeight: '36vh', overflow: 'auto', fontSize: 12, lineHeight: 1.6, margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+              {diskText || '点「查询磁盘」看这台电脑的分区。'}
+            </pre>
+          </Paragraph>
+          <Alert
+            type='info'
+            showIcon
+            message='扩容怎么做（C 盘缩空间给 D 盘）'
+            description={
+              <>
+                <div>1. 点「准备扩容环境」（每台电脑只需一次），等约 10 分钟装好 ADK/WinPE 和 DiskGenius；</div>
+                <div>2. 远程桌面（ToDesk）登录这台电脑，打开桌面的 DiskGenius；</div>
+                <div>3. C 盘右键 → 调整分区大小 → 分区大小改成「原大小 - 想给 D 的量」→ 开始；</div>
+                <div>4. D 盘右键 → 调整分区大小 → 分区前部空间填同样的量 → 开始；</div>
+                <div>5. 点保存更改 → 提示必须进入 PE → 确定；重启执行期间别断电，完成后自动回 Windows；</div>
+                <div>6. 回来点「查询磁盘」核对容量。</div>
+              </>
+            }
+          />
+        </Space>
+      </Modal>
+
+      <Modal
         title={<><LinkOutlined /> 装机链接</>}
         open={downloadModalOpen}
         onCancel={() => setDownloadModalOpen(false)}
@@ -1330,7 +1443,7 @@ const DevicesPanel: React.FC = () => {
           description='系统会自动等客户端上报新版本：显示「更新成功」才是真的更新完了。下载 / 安装期间是「更新中」，5 分钟还没更新会标成「更新失败」。'
           style={{ marginBottom: 12 }}
         />
-        <Table
+        <AutoFilterTable
           rowKey='companionId'
           dataSource={pushResults}
           size='small'
@@ -1363,3 +1476,4 @@ const DevicesPanel: React.FC = () => {
 };
 
 export default DevicesPanel;
+

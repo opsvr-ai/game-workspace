@@ -1,3 +1,4 @@
+import AutoFilterTable from './AutoFilterTable';
 // craftsman-ignore: TS001,TS002
 /**
  * 客户画像抽屉（老板 2026-10-04）。
@@ -82,8 +83,8 @@ const MODE_COLOR: Record<string, string> = { 绝密: 'red', 机密: 'orange' };
 const modeColor = (m: string) => MODE_COLOR[m] || 'default';
 
 const STAFF_STATUS: Record<string, string> = {
-  AVAILABLE: '空闲',
-  BUSY: '接单中',
+  AVAILABLE: '空闲等单',
+  BUSY: '服务中',
   ENTERTAINMENT: '娱乐中',
   RESTING: '休息中',
   OFFLINE: '离线',
@@ -368,7 +369,7 @@ const CustomerProfileDrawer: React.FC<Props> = ({ customerId, open, onClose, sho
               }
               bodyStyle={{ padding: 0 }}
             >
-              <Table
+              <AutoFilterTable
                 rowKey="key"
                 size="small"
                 columns={columns}

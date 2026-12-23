@@ -170,12 +170,13 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
         group('owner-group-companion', '陪玩', [
           { key: '/admin/companions?role=COMPANION', label: '陪玩列表', ratioKey: 'companion' },
           { key: '/admin/work-wechats?type=COMPANION', label: '陪玩工作微信' },
-          { key: '/admin/review', label: '陪玩实名审核' },
+          { key: '/admin/review', label: '员工实名审核' },
           { key: '/admin/battle-screenshots', label: '陪玩战绩图审核' },
         ]),
         group('owner-group-cs', '客服', [
           { key: '/admin/employees?role=CS', label: '客服列表', ratioKey: 'cs' },
           { key: '/admin/work-wechats?type=STUDIO', label: '客服工作微信' },
+          { key: '/admin/order-cs-qrs', label: '点单客服企业微信' },
         ]),
         group('owner-group-admin', '店长', [
           { key: '/admin/employees?role=ADMIN', label: '店长列表', ratioKey: 'admin' },
@@ -266,12 +267,13 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
         group('admin-group-companion', '陪玩', [
           { key: '/admin/companions?role=COMPANION', label: '陪玩列表', ratioKey: 'companion' },
           { key: '/admin/work-wechats?type=COMPANION', label: '陪玩工作微信' },
-          { key: '/admin/review', label: '陪玩实名审核' },
+          { key: '/admin/review', label: '员工实名审核' },
           { key: '/admin/battle-screenshots', label: '陪玩战绩图审核' },
         ]),
         group('admin-group-cs', '客服', [
           { key: '/admin/employees?role=CS', label: '客服列表', ratioKey: 'cs' },
           { key: '/admin/work-wechats?type=STUDIO', label: '客服工作微信' },
+          { key: '/admin/order-cs-qrs', label: '点单客服企业微信' },
         ]),
         group('admin-group-attendance', '考勤与工资', [
           { key: '/admin/attendance', label: '陪玩/客服/店长考勤管理' },
@@ -352,7 +354,7 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
       children: [
         group('cs-group-companion', '陪玩', [
           { key: '/cs/work-wechats?type=COMPANION', label: '陪玩工作微信' },
-          { key: '/admin/review', label: '陪玩实名审核' },
+          { key: '/admin/review', label: '员工实名审核' },
           { key: '/admin/battle-screenshots', label: '陪玩战绩图审核' },
         ]),
         group('cs-group-cs', '客服', [
@@ -414,6 +416,7 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
       children: [
         { key: '/profile', label: '个人设置' },
         { key: '/companion/notifications', label: '通知设置' },
+        { key: '/companion/computer-cleanup', label: '电脑清理' },
       ],
     },
   ],
@@ -506,8 +509,8 @@ const ROLE_PAGES: Record<string, Record<string, string>> = {
   COMPANION: { pool: '/companion/pool', orders: '/companion/orders', billing: '/companion/billing', audits: '/companion', customers: '/companion/customers', battle: '/companion/battle-screenshots' },
   // 待处理工作台三个角色共用一条路由
   TODOS: { CS: '/todos', ADMIN: '/todos', OWNER: '/todos' },
-  CS: { pool: '/cs/dispatch', orders: '/cs/orders', billing: '/cs/billing', audits: '/cs/employees', 'work-wechats': '/cs/work-wechats?type=COMPANION', customers: '/cs/customers', battle: '/admin/battle-screenshots', bridges: '/owner/bridges' },
-  ADMIN: { pool: '/admin/dispatch', orders: '/admin/orders', billing: '/admin/finance/expenses', audits: '/admin/companions?role=COMPANION', 'work-wechats': '/admin/work-wechats?type=COMPANION', customers: '/admin/customers', battle: '/admin/battle-screenshots', bridges: '/owner/bridges' },
+  CS: { pool: '/cs/dispatch', orders: '/cs/orders', billing: '/cs/billing', audits: '/admin/review', 'work-wechats': '/cs/work-wechats?type=COMPANION', customers: '/cs/customers', battle: '/admin/battle-screenshots', bridges: '/owner/bridges' },
+  ADMIN: { pool: '/admin/dispatch', orders: '/admin/orders', billing: '/admin/finance/expenses', audits: '/admin/review', 'work-wechats': '/admin/work-wechats?type=COMPANION', customers: '/admin/customers', battle: '/admin/battle-screenshots', bridges: '/owner/bridges' },
   OWNER: { pool: '/admin/dispatch', orders: '/admin/orders', billing: '/admin/finance/expenses', audits: '/admin/review', 'work-wechats': '/admin/work-wechats?type=COMPANION', customers: '/admin/customers', battle: '/admin/battle-screenshots', bridges: '/owner/bridges' },
 };
 
