@@ -24,6 +24,13 @@ extraResources:
   # 托盘上真正显示的那张：绿色方块 + 白驴（陪玩端专用，跟客服端的蓝色区分开）。
   - from: public/tray-companion.png
     to: tray-companion.png
+  # 电脑清理脚本：客户端里点「扫描残留」时由主进程调用。
+  - from: public/cleanup-leftovers.ps1
+    to: cleanup-leftovers.ps1
+  - from: public/deep-cleanup-uninstalled.ps1
+    to: deep-cleanup-uninstalled.ps1
+  - from: public/media-cleanup-uninstalled.ps1
+    to: media-cleanup-uninstalled.ps1
   # 开机自愈脚本：安装器会复制到 C:\ProgramData\chunlv 并注册成开机 SYSTEM 任务。
   - from: build/boot-reconcile.ps1
     to: boot-reconcile.ps1

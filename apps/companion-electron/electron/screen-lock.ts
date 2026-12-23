@@ -15,7 +15,19 @@ export function hashAppPassword(password: string): string {
 }
 
 export function getAppPasswordHash(): string {
-  return (store.get('appPasswordHash') as string) || hashAppPassword('123456');
+  const raw = String((store.get('appPasswordHash') as string) || '').trim();
+  // 旧服务端曾把 hash 用 JSON.stringify 存成带外层引号的字符串；
+  // 不剥掉的话输对密码也永远比对不上，表现就是“退不出去”。
+  let normalized = raw;
+  if (raw.startsWith('"') && raw.endsWith('"')) {
+    try {
+      normalized = String(JSON.parse(raw));
+    } catch {
+      normalized = raw.replace(/^"+|"+$/g, '');
+    }
+  }
+  normalized = normalized.replace(/^"+|"+$/g, '').trim();
+  return normalized || hashAppPassword('123456');
 }
 
 export function verifyAppPassword(password: string): boolean {
@@ -23,7 +35,7 @@ export function verifyAppPassword(password: string): boolean {
 }
 
 export function setAppPasswordHash(hash: string): void {
-  store.set('appPasswordHash', hash);
+  store.set('appPasswordHash', String(hash || '').replace(/^"+|"+$/g, '').trim());
 }
 
 /** 兼容老 IPC：本地改密码时只存哈希，不再存明文。 */

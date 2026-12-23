@@ -19,7 +19,7 @@ const IconUser = React.createElement(UserOutlined);
 const IconLock = React.createElement(LockOutlined);
 // 客户端下载地址后面挂的版本号：只用来防浏览器把上一版安装包缓存住。
 // 发新版装机包时顺手改一下（不改的话，老用户点下载可能拿到缓存里的旧包）。
-const CLIENT_VERSION = '1.0.20261003';
+const CLIENT_VERSION = '1.0.20261223';
 
 /**
  * 触发一次客户端下载。
@@ -487,7 +487,7 @@ const LoginPage: React.FC = () => {
     <div className="brand-shell">
       <div className="brand-card" style={{ width: mode === 'register' ? 440 : 400 }}>
         <span className="brand-icon">⚡</span>
-        <h1>陪玩管理系统</h1>
+        <h1>蠢驴电竞</h1>
         <div className="subtitle">一站式陪玩派单管理 · 前端 {webVersion}</div>
 
         {/* 被别的电脑顶号（客服 / 管理）：不自动登录，只提示，等人手动登。 */}

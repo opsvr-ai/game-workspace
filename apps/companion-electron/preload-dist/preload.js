@@ -15,14 +15,29 @@ import_electron.contextBridge.exposeInMainWorld("electronAPI", {
    * 走主进程重新加载登录页，不整页刷新，重试计数不会被清零。
    */
   reloadApp: () => import_electron.ipcRenderer.invoke("app:reload"),
+  cleanupScan: () => import_electron.ipcRenderer.invoke("cleanup:scan"),
+  cleanupQuarantine: () => import_electron.ipcRenderer.invoke("cleanup:quarantine"),
+  cleanupPurge: () => import_electron.ipcRenderer.invoke("cleanup:purge"),
+  cleanupDeepScan: () => import_electron.ipcRenderer.invoke("cleanup:deepScan"),
+  cleanupDeepPurge: () => import_electron.ipcRenderer.invoke("cleanup:deepPurge"),
+  cleanupMediaScan: () => import_electron.ipcRenderer.invoke("cleanup:mediaScan"),
+  cleanupMediaMove: () => import_electron.ipcRenderer.invoke("cleanup:mediaMove"),
   setAppPassword: (oldPassword, newPassword) => import_electron.ipcRenderer.invoke("app:set-password", oldPassword, newPassword),
   sessionWatch: (sessionId) => import_electron.ipcRenderer.send("session:watch", sessionId),
+  sessionCaptureNow: () => import_electron.ipcRenderer.send("session:capture-now"),
   sessionWatchStop: () => import_electron.ipcRenderer.invoke("session:watch-stop"),
   sessionPause: () => import_electron.ipcRenderer.send("session:pause"),
   sessionResume: () => import_electron.ipcRenderer.send("session:resume"),
   unlockScreen: (pass) => import_electron.ipcRenderer.invoke("screen:unlock", pass),
   getServerUrl: () => import_electron.ipcRenderer.invoke("config:getServerUrl"),
   getAppVersion: () => import_electron.ipcRenderer.invoke("app:getVersion"),
+  /** 客户端静默更新状态：更新进行中点接单/娱乐会提示「正在更新」。 */
+  getUpdateState: () => import_electron.ipcRenderer.invoke("app:update-state-get"),
+  onUpdateState: (cb) => {
+    const handler = (_e, state) => cb(state || {});
+    import_electron.ipcRenderer.on("app:update-state", handler);
+    return () => import_electron.ipcRenderer.removeListener("app:update-state", handler);
+  },
   /** 打开/聚焦一个「独立的聊天窗口」（一个联系人一个系统窗口，能最小化到任务栏 —— 老板 2026-10-05）。 */
   openChatWindow: (payload) => import_electron.ipcRenderer.invoke("chat:open-window", payload),
   openFolder: (path) => import_electron.ipcRenderer.invoke("folder:open", path),
@@ -33,6 +48,8 @@ import_electron.contextBridge.exposeInMainWorld("electronAPI", {
   setCurrentUser: (userId, username) => import_electron.ipcRenderer.send("auth:setCurrentUser", userId, username),
   setStudioName: (name) => import_electron.ipcRenderer.send("auth:setStudioName", name),
   notify: (title, body) => import_electron.ipcRenderer.send("notify", title, body),
+  /** 到点提醒：全屏游戏里也必须看到；主进程画右下角置顶横幅，不抢鼠标。 */
+  durationReminderPopup: (payload) => import_electron.ipcRenderer.send("service:duration-reminder-popup", payload),
   /** 点横幅：跳到抢单池并把这一单标出来。 */
   orderBannerClick: (orderId) => import_electron.ipcRenderer.send("order-banner:click", String(orderId || "")),
   /** 主进程叫界面「去抢单池看这单」的回调（返回取消订阅函数）。 */
