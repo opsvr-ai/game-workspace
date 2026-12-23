@@ -111,7 +111,7 @@ const BridgePage = lazy(() => import('./pages/BridgePage'));
 const AuthorizationsPage = lazy(() => import('./pages/owner/AuthorizationsPage'));
 const ReviewPage = lazy(() => import('./pages/admin/ReviewPage'));
 const SettingsPage = lazy(() => import('./pages/admin/SettingsPage'));
-const StatsPage = lazy(() => import('./pages/StatsPage'));
+const CompanionDailyKpiPage = lazy(() => import('./pages/CompanionDailyKpiPage'));
 const AttendancePage = lazy(() => import('./pages/admin/AttendancePage'));
 const CompanionPage = lazy(() => import('./pages/CompanionPage'));
 const CustomerDetailPage = lazy(() => import('./pages/CustomerDetailPage'));
@@ -255,8 +255,9 @@ export const router = createBrowserRouter([
         element: page(<CompanionsPage />),
       },
       {
+        // 陪玩端「每日数据」：与运营看板的「每日数据」共用 DailyKpiPanel 组件和接口
         path: 'stats',
-        element: page(<StatsPage />),
+        element: page(<CompanionDailyKpiPage />),
       },
       {
         path: 'battle-screenshots',
@@ -570,8 +571,9 @@ export const router = createBrowserRouter([
         element: page(<OperationsBoard compact />),
       },
       {
+        // 旧的「客服每日统计」和「客服业绩」合并为一个页面；老地址保留重定向，书签不失效
         path: 'cs/stats',
-        element: page(<StatsPage />),
+        element: <Navigate to="/cs/finance/commission-today" replace />,
       },
       {
         // 客服自己的提成看板（老板 2026-09-29）：和店长/老板那张是同一页，

@@ -11,6 +11,7 @@ import dayjs from 'dayjs';
 import http from '../../api/client';
 import CardSkeleton from '../../components/CardSkeleton';
 import CsShiftBoard from '../../components/CsShiftBoard';
+import DailyKpiPanel from '../../components/DailyKpiPanel';
 import { BG, BORDER, BRAND, TEXT, SEMANTIC } from '../../styles/tokens';
 import PageHeader from '../../components/PageHeader';
 import StatCard from '../../components/StatCard';
@@ -277,7 +278,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
             { label: '派单工作台', path: '/admin/dispatch' },
             { label: '订单管理', path: '/admin/orders' },
             { label: '客户管理', path: '/admin/customers' },
-            { label: '客服结算', path: '/admin/finance/commission' },
+            { label: '客服月度结算', path: '/admin/finance/commission' },
           ].map((item) => (
             <Button key={item.path} size="small" onClick={() => navigate(item.path)} style={{ borderRadius: 8 }}>
               {item.label}
@@ -299,7 +300,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
           { value: 'daily', label: '每日数据' },
           { value: 'orders', label: '订单管理' },
           { value: 'customers', label: '客户管理' },
-          { value: 'cs', label: '客服管理' },
+          { value: 'cs', label: '客服业绩' },
         ]}
         style={{ marginBottom: 14 }}
       />
@@ -390,7 +391,10 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
         </>
       )}
 
-      {/* 每日数据已按老板要求移除首单/续单/复购口径 */}
+      {/* 每日数据：与陪玩端「每日数据」共用 DailyKpiPanel（管理端多一个筛陪玩） */}
+      {boardTab === 'daily' && (
+        <DailyKpiPanel showCompanionFilter title="每日数据（营业日 12:00 为界）" />
+      )}
 
       {/* ── 订单管理：先看今天的量、本月结构和客服发单汇总 ── */}
       {boardTab === 'orders' && (
@@ -704,7 +708,7 @@ const OperationsBoard: React.FC<Props> = ({ compact }) => {
                 <Col xs={12} md={6}><StatCard label="今日发单金额" value={yuan(csStats.summary?.totalAmount)} tint={BRAND.primary} /></Col>
                 <Col xs={12} md={6}><StatCard label="桥接单" value={`${csStats.summary?.bridgeCount ?? 0} 单`} sub={yuan(csStats.summary?.bridgeAmount)} tint="#EB2F96" /></Col>
               </Row>
-              <Card size="small" title="客服管理 · 今日发单结构">
+              <Card size="small" title="客服业绩 · 发单结构"> 
             <AutoFilterTable
               size="small"
               rowKey={(r: any) => r.csUserId}

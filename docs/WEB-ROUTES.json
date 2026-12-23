@@ -1,7 +1,7 @@
 {
   "_comment": "网页端路由表（四端共用的导航契约）。只能加、不能悄悄删改：改路由会动到这里，请确认陪玩端 / 客服端没有依赖老路径。",
-  "_exportedAt": "2026-11-23",
-  "count": 94,
+  "_exportedAt": "2026-12-24",
+  "count": 97,
   "routes": [
     {
       "path": "/",
@@ -207,6 +207,13 @@
       "hasErrorElement": false
     },
     {
+      "path": "/admin/order-cs-qrs",
+      "kind": "page",
+      "component": "OrderCsQrPage",
+      "redirectTo": null,
+      "hasErrorElement": false
+    },
+    {
       "path": "/admin/order-review",
       "kind": "page",
       "component": "OrderReviewPage",
@@ -368,6 +375,13 @@
       "hasErrorElement": false
     },
     {
+      "path": "/companion/computer-cleanup",
+      "kind": "page",
+      "component": "ComputerCleanupPage",
+      "redirectTo": null,
+      "hasErrorElement": false
+    },
+    {
       "path": "/companion/customer-board",
       "kind": "page",
       "component": "CustomerBoardPage",
@@ -426,7 +440,7 @@
     {
       "path": "/companion/stats",
       "kind": "page",
-      "component": "StatsPage",
+      "component": "CompanionDailyKpiPage",
       "redirectTo": null,
       "hasErrorElement": false
     },
@@ -516,9 +530,9 @@
     },
     {
       "path": "/cs/stats",
-      "kind": "page",
-      "component": "StatsPage",
-      "redirectTo": null,
+      "kind": "redirect",
+      "component": null,
+      "redirectTo": "/cs/finance/commission-today",
       "hasErrorElement": false
     },
     {
@@ -534,6 +548,13 @@
       "component": "WorkWechatPage",
       "redirectTo": null,
       "hasErrorElement": false
+    },
+    {
+      "path": "/dian",
+      "kind": "page",
+      "component": "OrderWechatPublicPage",
+      "redirectTo": null,
+      "hasErrorElement": true
     },
     {
       "path": "/login",

@@ -420,8 +420,8 @@ const CsCommissionTodayPage: React.FC = () => {
   return (
     <div>
       <PageHeader
-        title="客服提成 · 今日看板"
-        subtitle={`今日（营业日 ${data?.date || dayjs().format('YYYY-MM-DD')}，12:00 起算）。只认成功单：线下陪玩点「开始首单」即成功，桥接 / 线上要接单方反馈成功才算。`}
+        title="客服业绩"
+        subtitle={`今日（营业日 ${data?.date || dayjs().format('YYYY-MM-DD')}，12:00 起算）。正式派单、加微信单独统计；提成只认成功单：线下陪玩点「开始首单」即成功，桥接 / 线上要接单方反馈成功才算。`}
         extra={
           <Space>
             {(user?.role === 'OWNER' || user?.role === 'ADMIN') && (

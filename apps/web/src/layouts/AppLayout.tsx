@@ -325,7 +325,7 @@ const AppLayout: React.FC = () => {
       const defaults: Record<string, string> = {
         OWNER: '/admin',
         ADMIN: '/admin',
-        CS: '/cs/stats',
+        CS: '/cs/finance/commission-today',
         COMPANION: '/companion',
       };
       navigate(defaults[user.role] || '/admin', { replace: true });

@@ -216,12 +216,12 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
         { key: '/admin/settings?tab=payment', label: '利润分成设置' },
         { key: '/admin/settings?tab=game-break-even', label: '游戏盈亏设置' },
         { key: '/admin/finance/expenses', label: '陪玩审核 + 支取' },
-        { key: '/admin/billing', label: '业绩系统（可改价）' },
+        { key: '/admin/billing', label: '业绩系统' },
         { key: '/admin/finance/reconciliation', label: '应报 vs 实报' },
         { key: '/admin/companion-wallet-calendar', label: '业绩与支取日历' },
         { key: '/admin/finance/risk', label: '打私单风险' },
         { key: '/admin/finance/price-rules', label: '价格规则' },
-        { key: '/admin/finance/commission-today', label: '客服今日看板' },
+        { key: '/admin/finance/commission-today', label: '客服业绩' },
         { key: '/admin/finance/commission', label: '客服月度结算' },
         { key: '/admin/cs-wechat-flow', label: '客服微信收款明细' },
       ],
@@ -241,7 +241,7 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
     {
       key: 'admin-home', icon: IconDashboard, label: '工作台',
       children: [
-        { key: '/admin', label: '本店运营看板' },
+        { key: '/admin', label: '运营看板' },
         { key: '/todos', label: '待处理' },
       ],
     },
@@ -307,12 +307,12 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
         { key: '/admin/settings?tab=payment', label: '利润分成设置' },
         { key: '/admin/settings?tab=game-break-even', label: '游戏盈亏设置' },
         { key: '/admin/finance/expenses', label: '陪玩审核 + 支取' },
-        { key: '/admin/billing', label: '业绩系统（可改价）' },
+        { key: '/admin/billing', label: '业绩系统' },
         { key: '/admin/finance/reconciliation', label: '应报 vs 实报' },
         { key: '/admin/companion-wallet-calendar', label: '业绩与支取日历' },
         { key: '/admin/finance/risk', label: '打私单风险' },
         { key: '/admin/finance/price-rules', label: '价格规则' },
-        { key: '/admin/finance/commission-today', label: '客服今日看板' },
+        { key: '/admin/finance/commission-today', label: '客服业绩' },
         { key: '/admin/finance/commission', label: '客服月度结算' },
         { key: '/admin/cs-wechat-flow', label: '客服微信收款明细' },
       ],
@@ -332,7 +332,7 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
     {
       key: 'cs-home', icon: IconDashboard, label: '工作台',
       children: [
-        { key: '/cs/home', label: '本店运营看板' },
+        { key: '/cs/home', label: '运营看板' },
         { key: '/todos', label: '待处理' },
       ],
     },
@@ -374,8 +374,7 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
     {
       key: 'cs-finance', icon: IconRevenue, label: '财务',
       children: [
-        { key: '/cs/stats', label: '客服每日统计' },
-        { key: '/cs/finance/commission-today', label: '我的提成' },
+        { key: '/cs/finance/commission-today', label: '客服业绩' },
         { key: '/cs/billing', label: '业绩系统' },
       ],
     },
@@ -389,7 +388,7 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
   [UserRole.COMPANION]: [
     {
       key: 'companion-home', icon: IconDashboard, label: '工作台',
-      children: [{ key: '/companion', label: '我的工作台' }],
+      children: [{ key: '/companion', label: '我的首页' }],
     },
     {
       key: 'companion-orders', icon: IconOrders, label: '订单管理',
@@ -411,7 +410,7 @@ const roleMenus: Record<UserRole, MenuItemDef[]> = {
       children: [
         { key: '/companion/billing', label: '业绩系统' },
         { key: '/companion/wallet-calendar', label: '业绩与支取日历' },
-        { key: '/companion/stats', label: '每日统计' },
+        { key: '/companion/stats', label: '每日数据' },
       ],
     },
     {
