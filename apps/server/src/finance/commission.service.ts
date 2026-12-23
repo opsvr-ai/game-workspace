@@ -777,7 +777,7 @@ export class CommissionService {
     const dayCfg = await resolveConfigsRaw(this.prisma, studioId, ['commission.cs_daily_bridge_target']);
     const bridgeTarget = Number((dayCfg as Record<string, unknown>)['commission.cs_daily_bridge_target'] ?? 10);
 
-    const [orders, csUsers, profiles, monthBuilt] = await Promise.all([
+    const [rawOrders, csUsers, profiles, monthBuilt] = await Promise.all([
       this.prisma.order.findMany({
         where: { ...scopeWhere(actorOfStudio(studioId, 'ADMIN')), createdAt: { gte: start, lt: end } },
         include: {
@@ -799,7 +799,20 @@ export class CommissionService {
       this.buildCsSalaryRows(studioId, settlementMonthRange(dateLabel.slice(0, 7)).start, settlementMonthRange(dateLabel.slice(0, 7)).end).catch(
         () => ({ rows: [] as any[] }),
       ),
-    ]);
+    ]); 
+
+    // 老板 2026-12-23：工作微信登记（directAdd）是「加客服微信」，不是派单，不能混进发单数。
+    // 已取消的订单也不算正式发单。加微数单独统计给前端展示。
+    const wechatSetsByUser = new Map<string, Set<string>>();
+    for (const o of rawOrders) {
+      if ((o.customFields as any)?.directAdd !== true) continue;
+      if (!o.csUserId) continue;
+      if (!wechatSetsByUser.has(o.csUserId)) wechatSetsByUser.set(o.csUserId, new Set());
+      wechatSetsByUser.get(o.csUserId)!.add(o.customerId || o.id);
+    }
+    const orders = rawOrders.filter(
+      (o) => (o.customFields as any)?.directAdd !== true && o.status !== 'CANCELLED',
+    );
 
     const round2 = (n: number) => Number(n.toFixed(2));
     const profileByUser = new Map(profiles.map((p) => [p.userId, p]));
@@ -831,6 +844,8 @@ export class CommissionService {
       poolScope: profileByUser.get(u.id)?.poolScope ?? 'OFFLINE_FIRST',
       baseSalaryYuan: baseSalaryOf(u.id),
       published: 0,
+      // 当班登记到工作微信的客户数（directAdd，同一客服同一客户去重）；不算派单。
+      wechatAdds: 0,
       dispatched: 0,
       totalOrders: 0,
       offlineOrders: 0,
@@ -851,12 +866,16 @@ export class CommissionService {
       onlineCommission: 0,
     });
     const csMap = new Map<string, any>(csUsers.map((u) => [u.id, blank(u)]));
+    for (const [uid, set] of wechatSetsByUser) {
+      const c = csMap.get(uid);
+      if (c) c.wechatAdds = set.size;
+    }
     const others = blank({ id: '', username: '（未认领）' }); // 发单客服已离职 / 归属人查不到时兜底，只进总计
     const s = blank({ id: '', username: '合计' });
 
     for (const o of orders) {
       const csId = o.attributedCsUserId || o.claimedCsUserId || o.csUserId || '';
-      const cs = csMap.get(csId) || others;
+      const cs = csMap.get(csId);
       const decision = outcomeOf(o, studioId);
       const units = orderUnits(o as any);
       const amount = Number(o.amount || 0);
@@ -864,6 +883,13 @@ export class CommissionService {
       const dispatched = !!o.companionId;
       const bridgeCountsForTarget =
         decision.channel !== 'offline' && dispatched && !o.refundedAt && o.status !== 'CANCELLED' && decision.state !== 'FAILED';
+
+      if (!cs) {
+        // 陪玩 / 店长自己建的订单：只作为「其他发单人」参考，不计入客服发单、不计客服提成。
+        others.published += 1;
+        if (dispatched && decision.state === 'SUCCESS') others.success += 1;
+        continue;
+      }
 
       for (const target of [s, cs]) {
         target.published += 1;
@@ -985,6 +1011,7 @@ export class CommissionService {
       },
       summary: {
         published: s.published,
+        wechatAdds: csList.reduce((sum, c) => sum + (Number(c.wechatAdds) || 0), 0),
         dispatched: s.dispatched,
         success: s.success,
         failed: s.failed,
@@ -1031,7 +1058,7 @@ export class CommissionService {
       studioId = first?.id || '';
     }
     const { start, end } = currentBusinessDayRange();
-    const orders = await this.prisma.order.findMany({
+    const allOrders = await this.prisma.order.findMany({
       where: {
         ...scopeWhere(actorOfStudio(studioId, 'ADMIN')),
         createdAt: { gte: start, lt: end },
@@ -1044,6 +1071,10 @@ export class CommissionService {
       },
       orderBy: { createdAt: 'desc' },
     });
+    // 与上面的发单数同口径：工作微信登记（directAdd）不算派单，取消单也不展示。
+    const orders = allOrders.filter(
+      (o) => (o.customFields as any)?.directAdd !== true && o.status !== 'CANCELLED',
+    );
     // 「谁记的结果」：outcomeByUserId 在库里是个裸字段（不是外键关系），单独查一下用户名。
     const byIds = Array.from(new Set(orders.map((o) => o.outcomeByUserId).filter(Boolean))) as string[];
     const byUsers = byIds.length
@@ -1196,9 +1227,13 @@ export class CommissionService {
     ]);
     const payroll = await this.prisma.payrollConfig.findUnique({ where: { role: 'CS' } });
     const byUser = new Map(profiles.map((p) => [p.userId, p]));
+    const studio = await this.prisma.studio
+      .findUnique({ where: { id: resolved }, select: { type: true } })
+      .catch(() => null);
     // 本店现在这一套（界面拿它当「留空 = 用这个」的提示值）
     const base = await this.csSalaryConfig(resolved);
     return {
+      isOnlineClub: studio?.type === 'RENTAL',
       defaultBaseSalaryYuan: Number(payroll?.baseSalary ?? base.baseSalary ?? 0),
       defaults: {
         offlineRatePercent: base.ratePercent,
@@ -1220,6 +1255,7 @@ export class CommissionService {
         username: u.username,
         displayName: u.displayName,
         poolScope: byUser.get(u.id)?.poolScope ?? 'OFFLINE_FIRST',
+        csGroup: (byUser.get(u.id) as any)?.csGroup ?? 'UNASSIGNED',
         baseSalaryYuan: byUser.get(u.id)?.baseSalaryYuan ?? null,
         commissionConfig: normalizeCsCommissionOverride(byUser.get(u.id)?.commissionConfig),
       })),
@@ -1232,7 +1268,7 @@ export class CommissionService {
    */
   async saveCsProfile(
     studioId: string,
-    dto: { userId: string; poolScope?: string; baseSalaryYuan?: number | null; commissionConfig?: unknown },
+    dto: { userId: string; poolScope?: string; csGroup?: string; baseSalaryYuan?: number | null; commissionConfig?: unknown },
   ) {
     const resolved = await this.resolveStudioId(studioId);
     if (!dto.userId) throw new NotFoundException('缺少客服');
@@ -1242,6 +1278,14 @@ export class CommissionService {
     });
     if (!user) throw new NotFoundException('这家店里没有这个客服');
     const poolScope = dto.poolScope === 'ONLINE_FIRST' ? 'ONLINE_FIRST' : 'OFFLINE_FIRST';
+    const csGroup =
+      dto.csGroup === 'LEAD'
+        ? 'LEAD'
+        : dto.csGroup === 'DISPATCH'
+          ? 'DISPATCH'
+          : dto.csGroup === 'BOTH'
+            ? 'BOTH'
+            : 'UNASSIGNED';
     const baseSalaryYuan =
       dto.baseSalaryYuan === null || dto.baseSalaryYuan === undefined || Number.isNaN(Number(dto.baseSalaryYuan))
         ? null
@@ -1252,8 +1296,8 @@ export class CommissionService {
     const commissionValue = Object.keys(commissionConfig).length ? commissionConfig : null;
     await this.prisma.csProfile.upsert({
       where: { userId: dto.userId },
-      create: { userId: dto.userId, studioId: resolved, poolScope, baseSalaryYuan, commissionConfig: commissionValue as any },
-      update: { poolScope, baseSalaryYuan, studioId: resolved, commissionConfig: commissionValue as any },
+      create: { userId: dto.userId, studioId: resolved, poolScope, csGroup, baseSalaryYuan, commissionConfig: commissionValue as any },
+      update: { poolScope, csGroup, baseSalaryYuan, studioId: resolved, commissionConfig: commissionValue as any },
     });
     return this.listCsProfiles(resolved);
   }

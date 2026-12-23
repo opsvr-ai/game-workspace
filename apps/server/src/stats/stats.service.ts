@@ -408,8 +408,11 @@ export class StatsService {
     });
 
     // 「只登记到工作微信」的 directAdd 不是正式订单：不能计入客服发单，也不进订单状态统计。
-    // Order.csUserId 是发单人（陪玩 / 店长自己建的也会落这里），客服汇总只认角色为 CS 的。
-    const formalOrders = orders.filter((o) => (o.customFields as any)?.directAdd !== true);
+    // 取消单也不算发单。Order.csUserId 是发单人（陪玩 / 店长自己建的也会落这里），
+    // 客服汇总只认角色为 CS 的。
+    const formalOrders = orders.filter(
+      (o) => (o.customFields as any)?.directAdd !== true && o.status !== 'CANCELLED',
+    );
     const csOrders = formalOrders.filter((o) => o.csUser?.role === 'CS');
 
     // Group by CS user

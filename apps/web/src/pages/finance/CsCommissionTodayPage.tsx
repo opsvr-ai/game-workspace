@@ -174,7 +174,7 @@ const CsCommissionTodayPage: React.FC = () => {
   const csShown = !csFiltersOn
     ? csList
     : csList.filter((r) => {
-        if (csOnlyActive && !(Number(r.published) > 0)) return false;
+        if (csOnlyActive && !(Number(r.published) > 0) && !(Number(r.wechatAdds) > 0)) return false;
         const kw = csSearch.trim().toLowerCase();
         if (!kw) return true;
         return `${r.displayName || ''} ${r.username || ''}`.toLowerCase().includes(kw);
@@ -205,7 +205,8 @@ const CsCommissionTodayPage: React.FC = () => {
     color?: string;
     pay?: boolean;
   }> = [
-    { title: isCsRole ? '今天发单' : '全店发单', value: board?.published ?? 0, suffix: '单', hint: '今天建了多少单' },
+    { title: isCsRole ? '今天发单' : '全店发单', value: board?.published ?? 0, suffix: '单', hint: '客服今天发出的正式订单（不含加微信登记、不含陪玩/店长自发单、不含取消单）' },
+    { title: isCsRole ? '今天加微信' : '全店加微信', value: board?.wechatAdds ?? 0, suffix: '人', hint: '当班登记到客服工作微信的客户数（同一客服同一客户去重）；这不算派单' },
     { title: '成功', value: board?.success ?? 0, suffix: '单', hint: '线下陪玩点「开始首单」/ 桥接·线上反馈成功' },
     { title: '不成功', value: board?.failed ?? 0, suffix: '单', hint: '没打成的，不计提成', color: SEMANTIC.dangerDeep },
     { title: '待反馈', value: board?.pending ?? 0, suffix: '单', hint: '桥接 / 线上还没给结果' },
@@ -245,8 +246,9 @@ const CsCommissionTodayPage: React.FC = () => {
   ].filter((d) => d.value > 0);
 
   const summaryCards = [
-    { title: '今日发单', value: s?.published ?? 0, suffix: '单', hint: '客服今天建了多少单' },
-    { title: '派出去了', value: s?.dispatched ?? 0, suffix: '单', hint: '有人接、进了单量统计的' },
+    { title: '今日发单（客服正式单）', value: s?.published ?? 0, suffix: '单', hint: '客服今天发出的正式订单：不含加客服微信登记、不含陪玩/店长自发单、不含取消单' },
+    { title: '派出去了', value: s?.dispatched ?? 0, suffix: '单', hint: '客服正式单里已经被陪玩抢到 / 线上·桥接已标注接走并进入单量统计的（没派出去的不算）' },
+    { title: '今日加客服微信', value: s?.wechatAdds ?? 0, suffix: '人', hint: '当班加到客服工作微信的客户数（同一客服同一客户去重）；单独统计，不算进发单数' },
     {
       title: '还没开始首单',
       value: s?.unstarted ?? 0,
@@ -276,6 +278,7 @@ const CsCommissionTodayPage: React.FC = () => {
       ),
     },
     { title: '发单', dataIndex: 'published', width: 74, sorter: byNumber('published'), render: (v: number) => <Text strong>{v ?? 0}</Text> },
+    { title: '加微信', dataIndex: 'wechatAdds', width: 78, sorter: byNumber('wechatAdds'), render: (v: number) => <Text strong style={{ color: '#07c160' }}>{v ?? 0}</Text> },
     { title: '派出', dataIndex: 'dispatched', width: 74, sorter: byNumber('dispatched'), render: (v: number) => <Text strong>{v ?? 0}</Text> },
     {
       title: '线下',
@@ -508,14 +511,14 @@ const CsCommissionTodayPage: React.FC = () => {
           */}
           {!isCsRole && (
             <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 10, lineHeight: 1.9 }}>
-              发单 {board?.published ?? 0} 单 ＝ 没人接 {s?.notDispatched ?? 0} ＋ 还没开始首单{' '}
-              {s?.unstarted ?? 0} ＋ 待反馈 {s?.pending ?? 0} ＋ 不成功 {s?.failed ?? 0} ＋ 成功 {s?.success ?? 0}
+              发单 {board?.published ?? 0} 单（客服正式单，不含加微信登记） ＝ 没人接 {s?.notDispatched ?? 0} ＋ 还没开始首单{' '}
+              {s?.unstarted ?? 0} ＋ 待反馈 {s?.pending ?? 0} ＋ 不成功 {s?.failed ?? 0} ＋ 成功 {s?.success ?? 0}；另有加客服微信 {s?.wechatAdds ?? 0} 人，单独统计，不算派单。
               <br />
               其中「还没开始首单」＝ 陪玩已经抢到手、但一直没点「开始首单」也没报结果的单；「没人接」＝ 发出去还没人抢。
               {(s?.otherPublisherOrders ?? 0) > 0 && (
                 <>
                   <br />
-                  另有 {s?.otherPublisherOrders ?? 0} 单（成功 {s?.otherPublisherSuccess ?? 0} 单）是陪玩 / 店长自己在客户管理里建的，只算全店单量，不进下面的客服明细、也不算客服提成。
+                  另有 {s?.otherPublisherOrders ?? 0} 单（成功 {s?.otherPublisherSuccess ?? 0} 单）是陪玩 / 店长自己在客户管理里建的，只作全店参考，不计入上面客服发单、不进下面的客服明细、也不算客服提成。
                 </>
               )}
             </Text>
