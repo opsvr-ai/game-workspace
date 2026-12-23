@@ -4,6 +4,7 @@ import http from './client';
 export const ordersApi = {
   urgent: () => http.get('/orders/urgent'),
   pendingStart: () => http.get('/orders/pending-start'),
+  myActiveSession: () => http.get('/orders/my-active-session'),
   markCsContact: (
     id: string,
     status: string,
@@ -19,8 +20,12 @@ export const ordersApi = {
   escalatedPool: (params?: { month?: string; csUserId?: string }) =>
     http.get('/orders/escalated-pool', { params }),
   listMoneyFlows: (id: string) => http.get(`/orders/${id}/money-flows`),
-  addMoneyFlow: (id: string, data: { direction: string; amount: number; counterpart: string; counterpartId?: string; note?: string }) =>
+  addMoneyFlow: (id: string, data: { direction: string; amount: number; counterpart: string; counterpartId?: string; note?: string; workWechatId?: string; counterpartType?: string; settlementStatus?: string; settledAmount?: number }) =>
     http.post(`/orders/${id}/money-flows`, data),
+  setCustomerInflow: (id: string, amount: number, workWechatId?: string) =>
+    http.post(`/orders/${id}/customer-inflow`, { amount, workWechatId }),
+  setOutflow: (id: string, counterpart: string, amount: number, workWechatId?: string) =>
+    http.post(`/orders/${id}/outflow`, { counterpart, amount, workWechatId }),
   checkCsAnomaly: (id: string) => http.post(`/orders/${id}/check-cs-anomaly`),
   csWechatBalances: () => http.get('/orders/cs-wechat-balances'),
   clearCsWechatBalance: (workWechatId: string, note?: string) =>
@@ -99,6 +104,8 @@ export const ordersApi = {
   cancelTransfer: (requestId: string) => http.post(`/orders/transfer-requests/${requestId}/cancel`),
   startSession: (sessionId: string, claims?: { claimedMode?: string; claimedPrice?: number; duration?: number; transferScreenshotUrl?: string; useDeposit?: boolean }) =>
     http.put(`/sessions/${sessionId}/start`, claims || {}),
+  startSingleSession: (sessionId: string, claims?: { claimedMode?: string; claimedPrice?: number; duration?: number; transferScreenshotUrl?: string; useDeposit?: boolean }) =>
+    http.put(`/sessions/${sessionId}/start-single`, claims || {}),
   pauseSession: (sessionId: string) => http.put(`/sessions/${sessionId}/pause`),
   resumeSession: (sessionId: string) => http.put(`/sessions/${sessionId}/resume`),
   endSession: (sessionId: string) => http.put(`/sessions/${sessionId}/end`),

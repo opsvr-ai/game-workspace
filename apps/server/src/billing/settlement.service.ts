@@ -174,7 +174,7 @@ export class SettlementService {
       : { companionId: companionFilter };
     // 指定陪玩时**不能再按订单所属工作室过滤**：桥接进来的单，订单 studioId 是发单工作室，
     // 不是陪玩自己的工作室；按工作室过滤会把他的桥接收入全部漏掉（徐瑜 1337 就是这种单，
-    // 报账系统今日/总业绩一直是 0）。指定陪玩时只按「他主陪 / 他副陪」取数。
+    // 业绩系统今日/总业绩一直是 0）。指定陪玩时只按「他主陪 / 他副陪」取数。
     const studioScope = singleCompanionId ? {} : scopeClause(actorOfStudio(studioId));
     const orderSelect = { companionId: true, coCompanionId: true, amount: true, coAmount: true, customFields: true } as const;
     const sumRev = (rows: any[]): number =>

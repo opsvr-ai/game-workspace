@@ -26,7 +26,7 @@ function setup() {
     // 参数类型要写出来：`vi.fn(async () => …)` 的 calls[0] 是空元组，下面取 args[6] / args[7] 会判越界。
     registerViaInvite: vi.fn(async (..._args: any[]) => ({ studioId: 'st1', username: '店长A' })),
   };
-  const controller = new StudiosController(studiosService as any);
+  const controller = new StudiosController(studiosService as any, {} as any);
   return { controller, studiosService };
 }
 

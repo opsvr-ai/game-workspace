@@ -6,7 +6,7 @@
  * 菜单树怎么挂角标（JSX / 跳转）仍然留在 AppLayout。
  *
  * 角标清单（老板陆续提的 9 组）：
- *   待处理 / 待办 / 桥接 / 报账 / 工作微信 / 工作抽查审核 / 联系 / 待开始 / 结果复核。
+ *   待处理 / 待办 / 桥接 / 业绩 / 工作微信 / 工作抽查审核 / 联系 / 待开始 / 结果复核。
  *
  * 依赖的「外壳其它逻辑」通过参数传进来：
  *   - user（角色 + id）：决定哪些角标要拉、localStorage 的 seen 键；
@@ -47,7 +47,7 @@ export interface MenuBadges {
   todosHint: string;
   /** 桥接待处理（仅店长 ADMIN） */
   bridgePendingBadge: number;
-  /** 报账审核 + 支出审批 + 支取审批 */
+  /** 业绩审核 + 支出审批 + 支取审批 */
   billingBadge: number;
   /** 陪玩提交的工作微信待审数 */
   workWechatBadge: number;
@@ -177,7 +177,7 @@ export function useMenuBadges(user: UserInfo | null | undefined): MenuBadges {
     return () => clearInterval(t);
   }, [role, userId]);
 
-  // Billing pending badge (报账审核 + 支出审批 + 支取审批)
+  // Billing pending badge (业绩审核 + 支出审批 + 支取审批)
   const [billingBadge, setBillingBadge] = useState(0);
   const billingSeenRef = useRef(0);
 

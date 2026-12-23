@@ -36,7 +36,7 @@ export class OrdersService implements OnModuleInit {
     private readonly dispatchService: OrderDispatchService,
     excellence: ExcellenceService,
     quota: CompanionQuotaService,
-    // CS 微信收款 / 资金流水 / 对账子域（Nest 注入）。
+    // CS 微信收款 / 资金业绩 / 对账子域（Nest 注入）。
     // 参数写成可选只是为了不破坏现有单测里的 `new OrdersService(...)`；这里按同样的依赖补一个实例，
     // 门面就不需要 `!` 非空断言 —— 生产环境漏注册 provider 时 Nest 会直接启动失败，而不是等接口调用才炸。
     csFinance?: CsFinanceService,
@@ -86,8 +86,65 @@ export class OrdersService implements OnModuleInit {
     return this.orderCreate.create(dto);
   }
 
+  async setOutflow(orderId: string, counterpart: string, amount: number, workWechatId?: string) {
+    return this.csFinance!.setOutflow(orderId, counterpart, amount, workWechatId);
+  }
+
+  async setCustomerInflow(orderId: string, amount: number, workWechatId?: string) {
+    return this.csFinance!.setCustomerInflow(orderId, amount, workWechatId);
+  }
+
+  async anomalyRanking(where: any) {
+    const grouped = await this.prisma.orderSession.groupBy({
+      by: ['companionId'],
+      where,
+      _sum: { pauseCount: true, overtimeAlertCount: true },
+      _count: { _all: true },
+    });
+    const ids = grouped.map((g) => g.companionId).filter(Boolean) as string[];
+    const companions = ids.length
+      ? await this.prisma.companion.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, user: { select: { displayName: true, username: true } } },
+        })
+      : [];
+    const names = new Map(companions.map((c) => [c.id, c.user?.displayName || c.user?.username || c.id]));
+    return grouped
+      .map((g) => ({
+        companionId: g.companionId,
+        name: names.get(g.companionId || '') || g.companionId,
+        sessions: g._count._all,
+        pauseCount: g._sum.pauseCount || 0,
+        overtimeAlertCount: g._sum.overtimeAlertCount || 0,
+        total: (g._sum.pauseCount || 0) + (g._sum.overtimeAlertCount || 0),
+      }))
+      .sort((a, b) => b.total - a.total || b.pauseCount - a.pauseCount);
+  }
+
   async findPool(companionId?: string, studioId?: string) {
     return this.orderQuery.findPool(companionId, studioId);
+  }
+
+  /** 客服分组：LEAD=截流组，DISPATCH=派单组，BOTH=两组都能用；没建档返回 null（不限制）。 */
+  async csGroupOf(userId: string): Promise<'LEAD' | 'DISPATCH' | 'BOTH' | null> {
+    const profile = await this.prisma.csProfile
+      .findUnique({ where: { userId }, select: { csGroup: true } })
+      .catch(() => null);
+    return profile?.csGroup === 'LEAD'
+      ? 'LEAD'
+      : profile?.csGroup === 'DISPATCH'
+        ? 'DISPATCH'
+        : profile?.csGroup === 'BOTH'
+          ? 'BOTH'
+          : null;
+  }
+
+  /** 这个客服所在工作室是不是线上俱乐部（只有线上俱乐部分 A/B 组）。 */
+  async isOnlineClubOf(userId: string): Promise<boolean> {
+    const user = await this.prisma.user
+      .findUnique({ where: { id: userId }, select: { studio: { select: { type: true } } } })
+      .catch(() => null);
+    return user?.studio?.type === 'RENTAL';
   }
 
   async dispatchSummary(user: any) {
@@ -484,6 +541,20 @@ export class OrdersService implements OnModuleInit {
     return this.orderSession.getSessions(orderId);
   }
 
+  /** 陪玩端当前真正在进行中的服务会话（用于客户端重启/页面刷新后自动恢复工作记录截图）。 */
+  async findMyActiveSession(companionId?: string) {
+    if (!companionId) return null;
+    return this.prisma.orderSession.findFirst({
+      where: {
+        status: 'ACTIVE',
+        startedAt: { not: null },
+        OR: [{ companionId }, { coCompanionId: companionId }],
+      },
+      orderBy: { startedAt: 'desc' },
+      select: { id: true, parentOrderId: true, startedAt: true, companionId: true, coCompanionId: true },
+    });
+  }
+
   async addSession(
     orderId: string,
     dto: {
@@ -533,6 +604,14 @@ export class OrdersService implements OnModuleInit {
     claims?: { claimedMode?: string; claimedPrice?: number; transferScreenshotUrl?: string; duration?: number; useDeposit?: boolean },
   ) {
     return this.orderSession.startSession(id, companionId, claims);
+  }
+
+  async startSingleSession(
+    id: string,
+    companionId?: string,
+    claims?: { claimedMode?: string; claimedPrice?: number; transferScreenshotUrl?: string; duration?: number; useDeposit?: boolean },
+  ) {
+    return this.orderSession.startSingleSession(id, companionId, claims);
   }
 
   async pauseSession(id: string, companionId?: string) {

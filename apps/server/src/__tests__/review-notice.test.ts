@@ -4,7 +4,7 @@ import { WsGateway } from '../ws/ws.gateway';
 
 /**
  * 老板 2026-10-04：「其他需要交互的地方也都双方都能提示了么」——
- * 补齐报账 / 支取 / 战绩图 / 客户删除申请 / 封存解封 / 桥接 / 注册的双向提示后，
+ * 补齐业绩 / 支取 / 战绩图 / 客户删除申请 / 封存解封 / 桥接 / 注册的双向提示后，
  * 这里盯住通用通道本身：管理端一侧要发给「本店客服+店长 + 全站老板」，陪玩一侧只发给本人。
  */
 function setup() {
@@ -54,9 +54,9 @@ describe('通用审核提醒（review:notice）', () => {
 
   it('陪玩一侧只发给本人，带 audience=COMPANION', () => {
     const { gw } = setup();
-    gw.notifyCompanionNotice('c1', { title: '报账已通过' });
+    gw.notifyCompanionNotice('c1', { title: '业绩已通过' });
     expect(gw.notifyCompanion).toHaveBeenCalledWith('c1', 'review:notice', {
-      title: '报账已通过',
+      title: '业绩已通过',
       audience: 'COMPANION',
     });
   });

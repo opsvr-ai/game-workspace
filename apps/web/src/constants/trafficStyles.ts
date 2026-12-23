@@ -42,5 +42,7 @@ export function normalizeTrafficStyle(style?: string | null): string {
   // 老数据里有人把大类写进了风格字段（例如风格=情绪娱乐号），不要显示成「大类 → 同名大类」。
   if ((TRAFFIC_ACCOUNT_ROLES as readonly string[]).includes(s)) return '未细分';
   if (STYLE_ALIASES[s]) return STYLE_ALIASES[s];
-  return ALL_TRAFFIC_STYLES.includes(s) ? s : '未细分';
+  // 店长可以自己维护二级分类（例如「三角洲散陪」这种官方清单外的风格），保留原值，
+  // 不再强制归到「未细分」，否则总览里看不到自己配的第二级分类。
+  return s;
 }

@@ -12,7 +12,7 @@ const SLOTS = [
   { key: 'order-pool', label: '抢单池' },
   { key: 'orders', label: '订单管理' },
   { key: 'customers', label: '客户管理' },
-  { key: 'billing', label: '报账页面' },
+  { key: 'billing', label: '业绩页面' },
 ] as const;
 
 /** 店长 / 老板给每个页面单独设置公告栏内容。 */

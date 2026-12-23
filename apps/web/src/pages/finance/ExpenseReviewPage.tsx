@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 import React, { useState, useEffect, useCallback } from 'react';
 import {
@@ -129,7 +130,7 @@ const ExpenseReviewPage: React.FC = () => {
     { title: '说明', dataIndex: 'description', ellipsis: true },
     {
       title: '收款码', width: 100,
-      // 「每次报账点开这个码，拿手机扫一扫就可以了」（老板 2026-09-29）
+      // 「每次业绩点开这个码，拿手机扫一扫就可以了」（老板 2026-09-29）
       render: (_: any, r: any) => (
         <PayoutQrScan
           url={r.companion?.payoutQrUrl}
@@ -217,7 +218,7 @@ const ExpenseReviewPage: React.FC = () => {
                     { label: '全部', value: '' },
                   ]} />
               }>
-                <Table rowKey="id" size="small" loading={loadingExpense} pagination={{ pageSize: 20 }} dataSource={expenses}
+                <AutoFilterTable rowKey="id" size="small" loading={loadingExpense} pagination={{ pageSize: 20 }} dataSource={expenses}
                   columns={expenseColumns as any} locale={{ emptyText: '暂无支出/支取申请' }} />
               </Card>
             ),
@@ -235,7 +236,7 @@ const ExpenseReviewPage: React.FC = () => {
                     { label: '全部', value: '' },
                   ]} />
               }>
-                <Table rowKey="id" size="small" loading={loadingWallet} pagination={{ pageSize: 20 }} dataSource={wallets}
+                <AutoFilterTable rowKey="id" size="small" loading={loadingWallet} pagination={{ pageSize: 20 }} dataSource={wallets}
                   columns={walletColumns as any} locale={{ emptyText: '暂无业绩' }} />
               </Card>
             ),

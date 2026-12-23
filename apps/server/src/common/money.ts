@@ -15,7 +15,7 @@ export function centsToYuan(cents: number): number {
   return (Number.isFinite(cents) ? cents : 0) / CENTS_PER_YUAN;
 }
 
-/** 元 → 四舍五入到「毛」（1 位小数），用于报账/统计展示，避免精确到分 */
+/** 元 → 四舍五入到「毛」（1 位小数），用于业绩/统计展示，避免精确到分 */
 export function roundToJiao(yuan: number): number {
   return Math.round((Number.isFinite(yuan) ? yuan : 0) * 10) / 10;
 }

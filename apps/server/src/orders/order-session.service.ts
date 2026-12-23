@@ -33,24 +33,26 @@ export class OrderSessionService {
       select: {
         id: true,
         companionId: true,
+        coCompanionId: true,
         parentOrderId: true,
         parentOrder: { select: { studioId: true, dispatchType: true, status: true } },
       },
     });
     for (const s of sessions) {
-      await this.prisma.orderSession.update({
-        where: { id: s.id },
-        data: { status: 'DONE', endedAt: new Date() },
+      // 只撤掉未接受的「搭档邀请」，绝不结束主陪的会话 / 订单。
+      // 以前这里把超 3 分钟仍未开始的会话标 DONE、还把 DIRECT 订单标 DONE，
+      // 结果单陪还没来得及点开始就被“超时”结束；之后点开始又写回 startedAt，
+      // 会话变成 DONE + startedAt，订单永远卡在 CONFIRMED（4274 就是这个根因）。
+      await this.prisma.orderSession.updateMany({
+        where: { id: s.id, status: 'ACTIVE', startedAt: null },
+        data: { coCompanionId: null, coAmount: null },
       }).catch(() => {});
-      await this.prisma.order.updateMany({
-        where: {
-          id: s.parentOrderId,
-          status: 'CONFIRMED',
-          dispatchType: 'DIRECT',
-          sessions: { none: { status: 'ACTIVE' } },
-        },
-        data: { status: 'DONE' },
-      }).catch(() => {});
+      if (s.parentOrderId) {
+        await this.prisma.order.updateMany({
+          where: { id: s.parentOrderId, status: { in: ['GRABBED', 'CONFIRMED'] } },
+          data: { coCompanionId: null, coAmount: null },
+        }).catch(() => {});
+      }
       const studioId = s.parentOrder?.studioId || '';
       if (studioId) {
         this.wsGateway.broadcastToStudio(studioId, 'order:dual_invite_expired', {
@@ -278,6 +280,26 @@ export class OrderSessionService {
     });
     if (stillActive) {
       throw new BadRequestException('这张单已经有进行中的服务，请刷新页面，不要重复点开始');
+    }
+    // 一个陪玩同一时间只能服务一个客户：A 客户还在计时，不能直接去开 B 客户。
+    // 这段不是防“他线下偷偷服务 B”（系统看不到），而是保证系统里的计时/客户归属只能有一个。
+    const memberIds = [dto.companionId, dto.coCompanionId || order?.coCompanionId].filter(Boolean) as string[];
+    if (memberIds.length) {
+      const activeElsewhere = await this.prisma.orderSession.findFirst({
+        where: {
+          parentOrderId: { not: orderId },
+          status: 'ACTIVE',
+          startedAt: { not: null },
+          OR: [
+            { companionId: { in: memberIds } },
+            { coCompanionId: { in: memberIds } },
+          ],
+        },
+        select: { id: true, parentOrderId: true },
+      });
+      if (activeElsewhere) {
+        throw new BadRequestException('你还在服务另一个客户，请先结束上一单，再开这个客户');
+      }
     }
     let session: any;
     try {
@@ -568,6 +590,20 @@ export class OrderSessionService {
       include: { parentOrder: { select: { studioId: true, gameName: true } } },
     });
     if (!session) throw new NotFoundException('会话不存在');
+    // 重新广播 = 允许换人：先清掉上一个没接受的搭档，否则 acceptPartnerInvite
+    // 会拿旧 coCompanionId 拦住新搭档（2026-11-21 老板：邀请别人也接受不了）。
+    if (session.coCompanionId) {
+      await this.prisma.$transaction([
+        this.prisma.orderSession.update({
+          where: { id: sessionId },
+          data: { coCompanionId: null, coAmount: null },
+        }),
+        this.prisma.order.update({
+          where: { id: session.parentOrderId },
+          data: { coCompanionId: null, coAmount: null },
+        }),
+      ]);
+    }
     const inviter = await this.prisma.companion.findUnique({
       where: { id: session.companionId || '' },
       select: { user: { select: { displayName: true, username: true } } },
@@ -606,10 +642,16 @@ export class OrderSessionService {
           select: { id: true, status: true, startedAt: true, parentOrderId: true, companionId: true },
         });
         if (!s || s.status !== 'ACTIVE' || s.startedAt) return;
-        await this.prisma.orderSession.update({
-          where: { id: sessionId },
-          data: { coCompanionId: null },
-        });
+        await this.prisma.$transaction([
+          this.prisma.orderSession.update({
+            where: { id: sessionId },
+            data: { coCompanionId: null, coAmount: null },
+          }),
+          this.prisma.order.update({
+            where: { id: s.parentOrderId },
+            data: { coCompanionId: null, coAmount: null },
+          }),
+        ]);
         this.wsGateway.broadcastToStudio(studioId, 'order:dual_invite_expired', {
           sessionId,
           orderId: s.parentOrderId,
@@ -651,6 +693,38 @@ export class OrderSessionService {
     return s;
   }
 
+  /**
+   * 双陪搭档没接受：主陪可以放弃双陪，按单陪开始这一段。
+   * 2026-11-21 老板：被邀请方不接，主陪不能既开不了也结束不了；客户同意单陪就先打。
+   */
+  async startSingleSession(
+    id: string,
+    companionId?: string,
+    claims?: { claimedMode?: string; claimedPrice?: number; transferScreenshotUrl?: string; duration?: number; useDeposit?: boolean },
+  ) {
+    const s = await this.prisma.orderSession.findUnique({
+      where: { id },
+      select: { id: true, companionId: true, coCompanionId: true, startedAt: true, status: true, parentOrderId: true },
+    });
+    if (!s) throw new NotFoundException('会话不存在');
+    if (!companionId || s.companionId !== companionId) throw new ForbiddenException('只能操作自己的会话');
+    if (s.status !== 'ACTIVE') throw new BadRequestException('这段服务已经结束，请重新打开订单后再开始');
+    if (s.startedAt) throw new BadRequestException('这段服务已经开始，不能改成单陪');
+    if (s.coCompanionId) {
+      await this.prisma.$transaction([
+        this.prisma.orderSession.update({
+          where: { id },
+          data: { coCompanionId: null, coAmount: null },
+        }),
+        this.prisma.order.update({
+          where: { id: s.parentOrderId },
+          data: { coCompanionId: null, coAmount: null },
+        }),
+      ]);
+    }
+    return this.startSession(id, companionId, claims);
+  }
+
   async startSession(
     id: string,
     companionId?: string,
@@ -658,9 +732,10 @@ export class OrderSessionService {
   ) {
     const own = await this.prisma.orderSession.findUnique({
       where: { id },
-      select: { id: true, companionId: true, parentOrderId: true, claimedPrice: true, coAmount: true, duration: true, seq: true },
+      select: { id: true, companionId: true, parentOrderId: true, claimedPrice: true, coAmount: true, duration: true, seq: true, status: true },
     });
     if (!own) throw new NotFoundException('会话不存在');
+    if (own.status !== 'ACTIVE') throw new BadRequestException('这段服务已经结束，请重新打开订单后再开始');
     const isHandoff = !!(companionId && own.companionId && own.companionId !== companionId);
     if (isHandoff) {
       // 换主陪：允许同工作室的陪玩代为启动该会话
@@ -776,11 +851,32 @@ export class OrderSessionService {
     const s = await this.getOwnedSession(id, companionId);
     if (s.status !== 'ACTIVE' || !s.startedAt) throw new ForbiddenException('只有进行中的服务才能暂停');
     if (s.pausedAt) throw new ForbiddenException('服务已处于暂停状态');
-    // 暂停保护：累计 20 分钟用完就不能再暂停（单次 10 分钟由定时任务自动恢复）。
-    if ((s.totalPausedSec || 0) >= 20 * 60) {
-      throw new BadRequestException('本次服务暂停额度已用完（累计最多 20 分钟）');
+    // 不再限制单次 / 累计暂停时长：陪玩暂停后可能等客户，也可能客户不玩了直接结束。
+    // 暂停期间客户端会继续加密截图，交给管理端重点筛查是否借暂停打单。
+    const updated = await this.prisma.orderSession.update({
+      where: { id },
+      data: { pausedAt: new Date(), pauseCount: { increment: 1 } },
+    });
+    const info = await this.prisma.orderSession.findUnique({
+      where: { id },
+      select: {
+        companion: { select: { user: { select: { displayName: true, username: true } } } },
+        parentOrder: { select: { id: true, orderCode: true, studioId: true } },
+      },
+    }).catch(() => null);
+    if (info?.parentOrder) {
+      const name = info.companion?.user?.displayName || info.companion?.user?.username || '陪玩';
+      this.wsGateway.notifyManagers(info.parentOrder.studioId, {
+        title: '陪玩暂停服务',
+        desc: `${name} 在订单 ${info.parentOrder.orderCode || info.parentOrder.id} 点了暂停，请重点核查暂停期间是否继续打单`,
+        icon: '⏸️',
+        kind: 'anomaly',
+        hrefKey: 'orders',
+        orderId: info.parentOrder.id,
+        companionId: updated.companionId || undefined,
+      });
     }
-    return this.prisma.orderSession.update({ where: { id }, data: { pausedAt: new Date() } });
+    return updated;
   }
 
   async resumeSession(id: string, companionId?: string) {

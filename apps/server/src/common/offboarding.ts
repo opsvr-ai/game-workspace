@@ -39,7 +39,14 @@ export function pendingReviewWhere() {
   return {
     isAuthorized: false,
     ...notResignedWhere(),
-    // 已经驳回的人不能再留在待审核列表里（老板 2026-10-28 雷鹏驳回后还在）。
-    AND: [{ OR: [{ companion: null }, { companion: { reviewStatus: { not: 'REJECTED' } } }] }],
+    // 已驳回 / 已通过的人不能再留在待审核列表里：
+    // - 驳回后还挂着（老板 2026-10-28 雷鹏）
+    // - 已通过但后来被撤销授权（宋树祥 2026-11-18 被停用后又弹回来）
+    AND: [{
+      OR: [
+        { companion: null },
+        { companion: { reviewStatus: { notIn: ['APPROVED', 'REJECTED'] } } },
+      ],
+    }],
   };
 }

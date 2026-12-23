@@ -1,7 +1,9 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
+import PhoneNumberManager from '../../components/PhoneNumberManager';
 // craftsman-ignore: TS001,TS002
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Button, Space, Table, Typography, Tag, Modal, Form, Input, Select, Popconfirm, Row, Col, DatePicker, Tabs, Drawer, InputNumber, Statistic, Divider, List, Empty, Progress, Alert, Card, Upload, Checkbox, AutoComplete,
+  Button, Space, Table, Typography, Tag, Modal, Form, Input, Select, Popconfirm, Row, Col, DatePicker, Tabs, Drawer, InputNumber, Statistic, Divider, List, Empty, Progress, Alert, Card, Upload, AutoComplete,
 } from 'antd';
 import { message } from '../../utils/feedback';
 import { extractErrorMessage } from '../../utils/error-handler';
@@ -64,7 +66,7 @@ const CITY_OPTIONS = [
   '哈密', '昌吉', '博尔塔拉', '巴音郭楞', '阿克苏', '克孜勒苏', '喀什', '和田', '伊犁', '塔城', '阿勒泰',
   '台北', '高雄', '台中', '香港', '澳门',
 ];
-const TRACKING_EXTRA_KEYS = ['ipAddress', 'ipCity', 'parentAccountId', 'keywords', 'riskDate', 'riskEffective', 'riskScreenshotUrl', 'riskNotes'];
+const TRACKING_EXTRA_KEYS = ['ipAddress', 'ipCity', 'parentAccountId', 'keywords', 'riskDate', 'riskEffective', 'riskScreenshotUrl', 'riskNotes', 'enabledAt', 'disabledAt', 'seqNo', 'networkType', 'simNumber', 'simOperator'];
 
 interface ColumnDef { key: string; label: string; custom: boolean }
 
@@ -109,6 +111,25 @@ function formatSearchList(items: any, key: 'word' | 'city' | 'interest'): string
   }).join('、');
 }
 
+function hasRecentRisk(it: TrafficAccountItem): boolean {
+  const since = dayjs().subtract(30, 'day').startOf('day');
+  const notes = Array.isArray(it.extra?.riskNotes) ? it.extra.riskNotes : [];
+  for (const n of notes) {
+    if (n?.date && dayjs(n.date).isAfter(since)) return true;
+  }
+  if (it.banDate && dayjs(it.banDate).isAfter(since)) return true;
+  // 有风险/封号标记但没有日期：无法证明“近 30 天无违规”，先不放进安全名单。
+  if ((it.riskPopped === '是' || it.banned === '是') && !notes.length && !it.banDate) return true;
+  return false;
+}
+
+function isStoppedOver30(it: TrafficAccountItem): boolean {
+  if (it.status !== 'INACTIVE') return false;
+  const disabledAt = (it.extra as any)?.disabledAt;
+  if (!disabledAt) return false;
+  return dayjs().diff(dayjs(disabledAt), 'day') >= 30;
+}
+
 const TrafficAccountPage: React.FC = () => {
   const [items, setItems] = useState<TrafficAccountItem[]>([]);
   const [columns, setColumns] = useState<ColumnDef[]>([]);
@@ -120,6 +141,10 @@ const TrafficAccountPage: React.FC = () => {
   const [newColLabel, setNewColLabel] = useState('');
   const [activeType, setActiveType] = useState('全部');
   const [activeStatus, setActiveStatus] = useState<'ACTIVE' | 'INACTIVE'>('ACTIVE');
+  const [filterKeyword, setFilterKeyword] = useState('');
+  const [specialFilter, setSpecialFilter] = useState<'all' | 'stopped30' | 'clean30' | 'either'>('all');
+  const tableWrapRef = useRef<HTMLDivElement>(null);
+  const [tableWrapWidth, setTableWrapWidth] = useState(0);
   const [guideOpen, setGuideOpen] = useState(false);
   const [playGuide, setPlayGuide] = useState('');
   const [guideEditing, setGuideEditing] = useState(false);
@@ -129,12 +154,17 @@ const TrafficAccountPage: React.FC = () => {
   const [banAnalysisOpen, setBanAnalysisOpen] = useState(false);
   const [form] = Form.useForm();
   const watchedRole = Form.useWatch('accountRole', form);
+  const watchedNetworkType = Form.useWatch('networkType', form);
+  const watchedSimNumber = Form.useWatch('simNumber', form);
+  const [simPhoneOptions, setSimPhoneOptions] = useState<Array<{ value: string; label: string; operator: string }>>([]);
   const stylePresets = TRAFFIC_STYLE_PRESETS[watchedRole] || STYLE_PRESETS;
   const authUser = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const canEditGuide = authUser?.role === 'OWNER' || authUser?.role === 'ADMIN' || authUser?.role === 'CS';
   // 归属调整：「归属客服」那一列改给谁。只有店长 / 老板能改，别人看不到这个下拉。
   const canReassignOwner = authUser?.role === 'OWNER' || authUser?.role === 'ADMIN';
+  // 手机号管理只给店长看，老板 / 客服 / 陪玩都不显示。
+  const canSeePhoneManager = authUser?.role === 'ADMIN';
   const [ownerCandidates, setOwnerCandidates] = useState<Array<{ id: string; label: string; resigned: boolean }>>([]);
   // 笔记记录
   const [noteDrawerOpen, setNoteDrawerOpen] = useState(false);
@@ -152,6 +182,11 @@ const TrafficAccountPage: React.FC = () => {
   const noteFileInputRef = useRef<HTMLInputElement>(null);
   const [noteBenchmarks, setNoteBenchmarks] = useState<any>(null);
   const [riskReasonOptions, setRiskReasonOptions] = useState<string[]>([]);
+  const [riskGallery, setRiskGallery] = useState<{ urls: string[]; index: number } | null>(null);
+  const [riskGalleryZoom, setRiskGalleryZoom] = useState(1);
+  useEffect(() => {
+    setRiskGalleryZoom(1);
+  }, [riskGallery?.index]);
   const [liveNoteValues, setLiveNoteValues] = useState<any>({});
   // 账号计划表：对标笔记 + 内容排版生成器
   const [planOpen, setPlanOpen] = useState(false);
@@ -229,7 +264,9 @@ const TrafficAccountPage: React.FC = () => {
   );
 
   const ownerOptions = React.useMemo(() => {
-    const opts = ownerCandidates.map((c) => ({ value: c.id, label: c.label, disabled: c.resigned }));
+    const opts = ownerCandidates
+      .filter((c) => !c.resigned || c.id === editing?.userId)
+      .map((c) => ({ value: c.id, label: c.label, disabled: false }));
     // 当前归属人不在名单里（例如归在老板账号下）时补一条，免得下拉显示成一串 id。
     if (editing?.userId && !opts.some((o) => o.value === editing.userId)) {
       opts.unshift({
@@ -246,8 +283,22 @@ const TrafficAccountPage: React.FC = () => {
     if (canReassignOwner) loadOwnerCandidates();
   }, [canReassignOwner, loadOwnerCandidates]);
 
+  useEffect(() => {
+    const el = tableWrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect?.width || 0;
+      setTableWrapWidth(w);
+    });
+    ro.observe(el);
+    setTableWrapWidth(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+
   const ownerOptionsFor = (r: TrafficAccountItem) => {
-    const opts = ownerCandidates.map((c) => ({ value: c.id, label: c.label, disabled: c.resigned }));
+    const opts = ownerCandidates
+      .filter((c) => !c.resigned || c.id === r.userId)
+      .map((c) => ({ value: c.id, label: c.label, disabled: false }));
     if (r.userId && !opts.some((o) => o.value === r.userId)) {
       opts.unshift({
         value: r.userId,
@@ -269,9 +320,35 @@ const TrafficAccountPage: React.FC = () => {
     }
   };
 
+  const loadSimPhoneOptions = async () => {
+    try {
+      const { data } = await configApi.get(['traffic.phone_numbers']);
+      const rows = Array.isArray(data?.data?.['traffic.phone_numbers']) ? data.data['traffic.phone_numbers'] : [];
+      const options: Array<{ value: string; label: string; operator: string }> = [];
+      for (const row of rows) {
+        for (const line of (Array.isArray(row?.lines) ? row.lines : [])) {
+          const number = String(line?.number || '').trim();
+          if (!number) continue;
+          const operator = String(line?.operator || row?.operator || '').trim();
+          options.push({ value: number, label: `${operator || '手机卡'} ${number}`, operator });
+        }
+      }
+      setSimPhoneOptions(options);
+    } catch {
+      setSimPhoneOptions([]);
+    }
+  };
+
   const openCreate = () => {
     setEditing(null);
     form.resetFields();
+    void loadSimPhoneOptions();
+    // Form.List 的 initialValue 在 resetFields 后不会可靠地重新生成；
+    // 必须显式写一条空风险记录，否则新建账号会带上上一个账号的备注标签。
+    form.setFieldsValue({
+      networkType: '代理机房IP',
+      riskNotes: [{ date: null, penaltyType: '永久', penaltyEndDate: null, note: [], screenshotUrl: '', screenshotUrls: [], adviceNote: '' }],
+    });
     loadOwnerCandidates();
     setModalOpen(true);
   };
@@ -283,6 +360,8 @@ const TrafficAccountPage: React.FC = () => {
     form.resetFields();
     const extraValues: Record<string, any> = { ...(record.extra || {}) };
     if (extraValues.purchaseDate) extraValues.purchaseDate = dayjs(extraValues.purchaseDate);
+    if (extraValues.enabledAt) extraValues.enabledAt = dayjs(extraValues.enabledAt);
+    if (extraValues.disabledAt) extraValues.disabledAt = dayjs(extraValues.disabledAt);
     if (!extraValues.ipCity && record.wifiRegion) extraValues.ipCity = record.wifiRegion;
     // 老的自由风格（例如「在校女大」）不在官方清单里：编辑时直接归到「未细分」，别继续显示不存在的小类。
     if (record.accountStyle) extraValues.accountStyle = normalizeTrafficStyle(record.accountStyle);
@@ -304,7 +383,24 @@ const TrafficAccountPage: React.FC = () => {
     extraValues.riskNotes = oldRiskNotes.map((n: any) => ({
       ...n,
       date: n?.date ? dayjs(n.date) : null,
+      note: Array.isArray(n?.note)
+        ? n.note
+        : String(n?.note || '').split(/[、,，]/).map((s) => s.trim()).filter(Boolean),
+      penaltyType: n?.permanent === false ? '一次性' : '永久',
+      penaltyEndDate: n?.penaltyEndDate ? dayjs(n.penaltyEndDate) : null,
+      screenshotUrls: Array.isArray(n?.screenshotUrls)
+        ? n.screenshotUrls
+        : n?.screenshotUrl ? [n.screenshotUrl] : [],
     }));
+    // 当前账号没有风险记录时也必须显式覆盖成一条空记录，
+    // 不能依赖 Form.List 的 initialValue，否则会残留上一个账号的标签。
+    if (!extraValues.riskNotes.length) {
+      extraValues.riskNotes = [{ date: null, penaltyType: '永久', penaltyEndDate: null, note: [], screenshotUrl: '', screenshotUrls: [], adviceNote: '' }];
+    }
+    if (!extraValues.networkType) {
+      extraValues.networkType = extraValues.simNumber ? '手机卡' : '代理机房IP';
+    }
+    void loadSimPhoneOptions();
     form.setFieldsValue({
       ...record,
       registerDate: record.registerDate ? dayjs(record.registerDate) : null,
@@ -321,8 +417,13 @@ const TrafficAccountPage: React.FC = () => {
       const { data }: any = await http.post('/upload/screenshot', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
       const url = data?.data?.url;
       if (!url) throw new Error('上传失败');
-      if (typeof rowIndex === 'number') form.setFieldValue(['riskNotes', rowIndex, 'screenshotUrl'], url);
-      else form.setFieldValue('riskScreenshotUrl', url);
+      if (typeof rowIndex === 'number') {
+        const old = form.getFieldValue(['riskNotes', rowIndex, 'screenshotUrls']);
+        const urls = Array.isArray(old) ? old : [];
+        const next = [...urls, url];
+        form.setFieldValue(['riskNotes', rowIndex, 'screenshotUrls'], next);
+        form.setFieldValue(['riskNotes', rowIndex, 'screenshotUrl'], next[0] || '');
+      } else form.setFieldValue('riskScreenshotUrl', url);
       message.success('风险截图已上传');
     } catch (err: any) {
       message.error(extractErrorMessage(err, '截图上传失败'));
@@ -335,13 +436,12 @@ const TrafficAccountPage: React.FC = () => {
       await trafficAccountApi.create({
         type: record.type,
         code: record.code || '',
-        nickname: `${record.nickname}（新号待填）`,
-        accountRole: record.accountRole || '',
-        userId: record.userId,
-        promotionContact: record.promotionContact || '',
+        // 换号 = 同一个矩阵手机编号，换一张全新的号：只保留平台和编号，
+        // 类型 / 人设 / 地推 / 昵称 / 备注 / 风险记录全部清空，避免旧号内容带到新号。
+        nickname: '新号待填',
+        accountRole: '',
+        promotionContact: '',
         extra: {
-          ipAddress: '',
-          keywords: (record.extra as any)?.keywords || '',
           parentAccountId: record.id,
         },
       });
@@ -366,13 +466,20 @@ const TrafficAccountPage: React.FC = () => {
         extra[k] = (Array.isArray(v) ? v : [])
           .map((n: any) => ({
             date: n?.date ? dayjs(n.date).format('YYYY-MM-DD') : null,
-            permanent: n?.permanent === true,
-            note: String(n?.note || '').trim(),
-            screenshotUrl: String(n?.screenshotUrl || '').trim(),
+            note: Array.isArray(n?.note) ? n.note.join('、') : String(n?.note || '').trim(),
+            permanent: n?.penaltyType !== '一次性',
+            penaltyEndDate: n?.penaltyType === '一次性' && n?.penaltyEndDate
+              ? dayjs(n.penaltyEndDate).format('YYYY-MM-DD')
+              : null,
+            screenshotUrls: Array.isArray(n?.screenshotUrls) ? n.screenshotUrls.filter(Boolean) : [],
+            screenshotUrl: Array.isArray(n?.screenshotUrls) ? (n.screenshotUrls.find(Boolean) || '') : String(n?.screenshotUrl || '').trim(),
+            adviceNote: String(n?.adviceNote || '').trim(),
           }))
-          .filter((n: any) => n.date || n.permanent || n.note || n.screenshotUrl);
+          .filter((n: any) => n.date || n.permanent || n.note || n.screenshotUrl || n.penaltyEndDate);
       } else if (col?.custom || TRACKING_EXTRA_KEYS.includes(k)) {
-        extra[k] = k === 'purchaseDate' && v ? dayjs(v as any).format('YYYY-MM-DD') : (k === 'riskDate' && v ? dayjs(v as any).format('YYYY-MM-DD') : v);
+        extra[k] = ['purchaseDate', 'riskDate', 'enabledAt', 'disabledAt'].includes(k) && v
+          ? dayjs(v as any).format('YYYY-MM-DD')
+          : v;
       }
       else if (k === 'registerDate' || k === 'banDate') base[k] = v ? dayjs(v as any).format('YYYY-MM-DD') : null;
       else base[k] = v;
@@ -380,6 +487,13 @@ const TrafficAccountPage: React.FC = () => {
     // 表格「风险」列仍显示最新一条原因，兼容旧数据/旧视图。
     const noteRows = (extra.riskNotes || []) as any[];
     if (noteRows.length) base.riskNote = noteRows[noteRows.length - 1].note || base.riskNote;
+    if (values.networkType === '手机卡' && values.simNumber) {
+      extra.simNumber = String(values.simNumber).trim();
+      extra.simOperator = simPhoneOptions.find((o) => o.value === extra.simNumber)?.operator || '';
+    } else {
+      delete extra.simNumber;
+      delete extra.simOperator;
+    }
     const payload = { ...base, extra };
     setSubmitting(true);
     try {
@@ -760,11 +874,19 @@ const TrafficAccountPage: React.FC = () => {
   };
 
   const roleColumn = {
-    title: '人设', key: '__role', width: 72,
+    title: '类型', key: '__role', width: 72,
+    render: (_: unknown, r: TrafficAccountItem) => {
+      const role = r.accountRole || inferTrafficRole(r.accountRole, r.accountStyle);
+      return role && role !== '未分类'
+        ? <Tag color={role === '情绪娱乐号' ? 'volcano' : role === '技术上分号' ? 'blue' : 'cyan'}>{role}</Tag>
+        : '-';
+    },
+  };
+
+  const styleColumn = {
+    title: '人设', key: '__style', width: 72,
     render: (_: unknown, r: TrafficAccountItem) =>
-      r.accountRole
-        ? <Tag color={r.accountRole === '情绪娱乐号' ? 'volcano' : r.accountRole === '技术上分号' ? 'blue' : 'cyan'}>{r.accountRole}</Tag>
-        : '-',
+      r.accountStyle ? <Text>{normalizeTrafficStyle(r.accountStyle)}</Text> : '-',
   };
 
   const keywordColumn = {
@@ -785,8 +907,11 @@ const TrafficAccountPage: React.FC = () => {
     wifiNote: 'WiFi备注',
     wifiRegion: 'WiFi地区',
     purchaseDate: '购买',
-    riskPopped: '弹过风险',
+    riskPopped: '是否风险',
     riskNote: '风险',
+    adviceNote: '建议',
+    __riskDate: '风险时间',
+    __riskPhoto: '违规照片',
     banned: '封禁过',
     banNote: '封禁',
     phone: '手机号',
@@ -796,30 +921,125 @@ const TrafficAccountPage: React.FC = () => {
     banDate: '封禁日期',
     imageSourceNote: '图片来源',
     otherNote: '备注',
-    __role: '人设',
+    __role: '类型',
+    __style: '人设',
     __keywords: '关键词',
     __ip: 'IP',
+    __wifiRegion: '地区',
+    __riskList: '记录',
+    __riskPopped: '是否风险',
+    __adviceNote: '建议',
+    __enabledAt: '启用时间',
+    __disabledAt: '停用时间',
   };
   const GROUP_DEFS: Array<{ title: string; width: number; keys: string[] }> = [
     // 2026-09-27 收窄：整表原来 1639px，1920 的屏只有 1591px，最右边的「删除」被切掉了；
     // 单元格本来就是一行一字段、超长自己省略号，这里把每组压到刚好放下表头。
-    { title: '账号', width: 110, keys: ['type', 'code'] },
-    { title: '流量 / 人设 / 关键词', width: 142, keys: ['trafficLevel', '__role', '__keywords'] },
-    { title: '昵称 / ID', width: 132, keys: ['nickname', 'accountId'] },
-    { title: '网络', width: 134, keys: ['wifi', 'wifiNote', '__ip'] },
-    { title: '时间', width: 110, keys: ['purchaseDate', 'registerDate', 'banDate'] },
-    { title: '风险 / 封禁', width: 134, keys: ['riskPopped', 'riskNote', 'banned', 'banNote'] },
-    { title: '账号资料', width: 130, keys: ['phone', 'realName', 'promotionContact'] },
-    { title: '图片 / 备注', width: 140, keys: ['imageSourceNote', 'otherNote'] },
+    { title: '账号', width: 120, keys: ['type', 'code'] },
+    { title: '流量 / 类型 / 人设 / 关键词', width: 130, keys: ['trafficLevel', '__role', '__style', '__keywords'] },
+    { title: '昵称 / ID', width: 100, keys: ['nickname', 'accountId'] },
+    { title: '网络', width: 104, keys: ['wifi', '__wifiRegion'] },
+    { title: '时间', width: 86, keys: ['purchaseDate', 'registerDate', 'banDate'] },
+    { title: '风险', width: 220, keys: ['__riskPopped', '__riskList'] },
+    { title: '启停', width: 100, keys: ['__disabledAt', '__enabledAt'] },
+    { title: '账号资料', width: 96, keys: ['phone', 'realName', 'promotionContact'] },
+    { title: '图片 / 备注', width: 96, keys: ['imageSourceNote', 'otherNote'] },
   ];
   /** 组里真正要显示的字段：以「列设置」里还留着的为准（人设 / 关键词 / IP 固定显示） */
   const visibleInGroup = (keys: string[]) =>
     keys.filter((k) => k.startsWith('__') || columns.some((c) => c.key === k));
   const cellOf = (key: string, r: TrafficAccountItem): React.ReactNode => {
     if (key === '__role') return roleColumn.render(null, r);
+    if (key === '__style') return styleColumn.render(null, r);
     if (key === '__keywords') return keywordColumn.render(null, r);
     if (key === '__ip')
       return <span style={{ whiteSpace: 'nowrap' }}>{r.extra?.ipAddress || '-'}</span>;
+    if (key === '__wifiRegion')
+      return <span style={{ whiteSpace: 'nowrap' }}>{r.wifiRegion || r.extra?.ipCity || '-'}</span>;
+    if (key === '__enabledAt')
+      return <span style={{ whiteSpace: 'nowrap' }}>{r.extra?.enabledAt || '-'}</span>;
+    if (key === '__disabledAt')
+      return <span style={{ whiteSpace: 'nowrap' }}>{r.extra?.disabledAt || '-'}</span>;
+    if (key === '__riskPopped') {
+      const rows = Array.isArray(r.extra?.riskNotes) ? r.extra.riskNotes : [];
+      const has = rows.some((x: any) => x?.date || x?.note || x?.permanent || x?.penaltyEndDate);
+      return has ? <Tag color="red">是</Tag> : <Tag color="green">否</Tag>;
+    }
+    if (key === '__riskList') {
+      const rows = (Array.isArray(r.extra?.riskNotes) ? r.extra.riskNotes : [])
+        .filter((x: any) => x?.date || x?.note || x?.permanent || x?.penaltyEndDate);
+      if (!rows.length) return <span>-</span>;
+      return (
+        <div>
+          {rows.map((x: any, i: number) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: 4, marginBottom: 3 }}>
+              <div style={{ flex: 1, minWidth: 0, whiteSpace: 'normal', wordBreak: 'break-word', lineHeight: '18px' }}>
+                <span style={{ color: '#cf1322' }}>{x.date || '-'}</span>
+                {x.permanent ? <span>-永久</span> : null}
+                {!x.permanent && x.penaltyEndDate ? (
+                  <span>-<span style={{ color: '#cf1322' }}>{x.penaltyEndDate}</span></span>
+                ) : null}
+                {!x.permanent && !x.penaltyEndDate ? <span>-一次性</span> : null}
+                {x.note ? <span> {x.note}</span> : null}
+              </div>
+              {(() => {
+                const urls = Array.isArray(x.screenshotUrls) && x.screenshotUrls.length
+                  ? x.screenshotUrls
+                  : x.screenshotUrl ? [x.screenshotUrl] : [];
+                if (!urls.length) return null;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setRiskGallery({ urls, index: 0 })}
+                    style={{ flex: '0 0 auto', position: 'relative', padding: 0, border: 0, background: 'transparent', cursor: 'pointer' }}
+                  >
+                    <img
+                      src={urls[0]}
+                      width={40}
+                      height={40}
+                      style={{ objectFit: 'cover', borderRadius: 3, border: '1px solid #e5e7eb', display: 'block' }}
+                    />
+                    {urls.length > 1 && (
+                      <span style={{
+                        position: 'absolute', right: -4, bottom: -4, minWidth: 16, height: 16, padding: '0 3px',
+                        borderRadius: 8, background: '#1677ff', color: '#fff', fontSize: 10, lineHeight: '16px', textAlign: 'center',
+                      }}>
+                        {urls.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })()}
+            </div>
+          ))}
+        </div>
+      );
+    }
+    if (key === '__riskDate') {
+      const rows = Array.isArray(r.extra?.riskNotes) ? r.extra.riskNotes : [];
+      const latest = [...rows].reverse().find((x: any) => x?.date);
+      return <span style={{ whiteSpace: 'nowrap' }}>{latest?.date || r.extra?.riskDate || '-'}</span>;
+    }
+    if (key === '__riskPhoto') {
+      const rows = Array.isArray(r.extra?.riskNotes) ? r.extra.riskNotes : [];
+      const urls = rows.map((x: any) => x?.screenshotUrl).filter(Boolean);
+      if (!urls.length && r.extra?.riskScreenshotUrl) urls.push(r.extra.riskScreenshotUrl);
+      if (!urls.length) return '-';
+      return (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
+          {urls.map((url: string, i: number) => (
+            <a key={i} href={url} target="_blank" rel="noreferrer">
+              <img src={url} width={34} height={34} style={{ objectFit: 'cover', borderRadius: 3, border: '1px solid #e5e7eb' }} />
+            </a>
+          ))}
+        </div>
+      );
+    }
+    if (key === '__adviceNote' || key === 'adviceNote') {
+      const rows = Array.isArray(r.extra?.riskNotes) ? r.extra.riskNotes : [];
+      const latest = rows[rows.length - 1];
+      return <span style={{ whiteSpace: 'nowrap' }}>{latest?.adviceNote || '-'}</span>;
+    }
     const col =
       columns.find((c) => c.key === key) || ({ key, label: FIELD_LABELS[key] || key, custom: false } as ColumnDef);
     return renderField(col, r);
@@ -827,29 +1047,78 @@ const TrafficAccountPage: React.FC = () => {
   /** 列设置里新加的自定义列单独成列 */
   const customCols = columns.filter((c) => c.custom && !FIELD_LABELS[c.key]);
   const shownGroups = GROUP_DEFS.filter((g) => visibleInGroup(g.keys).length > 0);
+  // 手机卡只能在手机号管理里选；已经被别的账号占用的号码不再出现在下拉里。
+  const usedSimNumbers = new Set(
+    items
+      .filter((it) => it.id !== editing?.id)
+      .map((it) => String((it.extra as any)?.simNumber || '').trim())
+      .filter(Boolean),
+  );
+  const simSelectOptions = simPhoneOptions
+    .filter((o) => !usedSimNumbers.has(o.value) || o.value === watchedSimNumber)
+    .map((o) => ({ value: o.value, label: o.label }));
+  const selectedSimOperator = simPhoneOptions.find((o) => o.value === watchedSimNumber)?.operator || '';
   // 序号 44 + 归属客服 130 + 操作 184 + 自定义列 + 各分组
-  const tableWidth =
-    44 + 130 + 184 + customCols.length * 120 + shownGroups.reduce((total, g) => total + g.width, 0);
+  const baseTableWidth =
+    30 + 64 + 160 + customCols.length * 120 + shownGroups.reduce((total, g) => total + g.width, 0);
+  const fillExtra = Math.max(0, Math.floor(tableWrapWidth - baseTableWidth));
+  const tableWidth = baseTableWidth + fillExtra;
 
+  const filterToken = (r: TrafficAccountItem, key: string): string => {
+    const extra = (r.extra || {}) as any;
+    if (key === '__riskPopped') {
+      const rows = Array.isArray(extra.riskNotes) ? extra.riskNotes : [];
+      return rows.some((x: any) => x?.date || x?.note || x?.permanent || x?.penaltyEndDate) ? '是' : '否';
+    }
+    if (key === '__riskList') {
+      const rows = Array.isArray(extra.riskNotes) ? extra.riskNotes : [];
+      return rows.map((x: any) => `${x.date || ''}-${x.permanent ? '永久' : x.penaltyEndDate || '一次性'} ${x.note || ''}`).join('；');
+    }
+    if (key === '__wifiRegion') return String(r.wifiRegion || extra.ipCity || '');
+    if (key === '__enabledAt') return String(extra.enabledAt || '');
+    if (key === '__disabledAt') return String(extra.disabledAt || '');
+    if (key === '__adviceNote') return String((Array.isArray(extra.riskNotes) ? extra.riskNotes : []).slice(-1)[0]?.adviceNote || '');
+    if (key === '__role') return inferTrafficRole(r.accountRole, r.accountStyle);
+    if (key === '__style') return normalizeTrafficStyle(r.accountStyle);
+    if (key === '__keywords') return formatSearchList(extra.keywords, 'word');
+    if (key === '__owner') return r.user?.displayName || r.user?.username || '';
+    return String((r as any)[key] ?? extra[key] ?? '');
+  };
+  const groupFilters = (keys: string[]) => {
+    const set = new Set<string>();
+    for (const r of items) {
+      for (const key of keys) {
+        const v = filterToken(r, key).trim();
+        if (v && v !== '-') set.add(v);
+      }
+    }
+    return [...set].slice(0, 80).map((v) => ({ text: v.length > 30 ? `${v.slice(0, 30)}…` : v, value: v }));
+  };
   const tableColumns = [
     {
-      title: '序号', key: '__index', width: 44, fixed: 'left' as const,
-      render: (_: unknown, __: TrafficAccountItem, index: number) => <span className="idx-cell">{index + 1}</span>,
+      title: '序号', key: '__index', width: 30, fixed: 'left' as const,
+      render: (_: unknown, __: TrafficAccountItem, index: number) => <span className="idx-cell">{(__ as any).__displaySeq ?? index + 1}</span>,
     },
     ...shownGroups.map((g) => ({
       title: g.title,
       key: 'grp_' + g.keys.join('_'),
-      width: g.width,
+      width: g.width + (g.title === '风险' ? fillExtra : 0),
+      filters: groupFilters(g.keys),
+      filterSearch: true,
+      onFilter: (value: any, r: TrafficAccountItem) => g.keys.some((k) => filterToken(r, k) === String(value)),
       render: (_: unknown, r: TrafficAccountItem) => {
         const keys = visibleInGroup(g.keys);
         // 「账号」组：平台标签和编号排在同一行，少占一行高度
         if (keys.includes('type')) {
           return (
-            <div style={{ lineHeight: 1.6, whiteSpace: 'nowrap' }}>
+            <div style={{ lineHeight: 1.6, whiteSpace: 'nowrap', overflow: 'hidden' }}>
               {keys.includes('type') && cellOf('type', r)}
               {keys.includes('code') && <span style={{ marginLeft: 4 }}>{cellOf('code', r)}</span>}
             </div>
           );
+        }
+        if (keys.length === 1 && keys[0] === '__riskPhoto') {
+          return cellOf('__riskPhoto', r);
         }
         return (
           <div style={{ lineHeight: 1.5 }}>
@@ -866,10 +1135,16 @@ const TrafficAccountPage: React.FC = () => {
       title: c.label,
       key: c.key,
       width: 120,
+      filters: groupFilters([c.key]),
+      filterSearch: true,
+      onFilter: (value: any, r: TrafficAccountItem) => filterToken(r, c.key) === String(value),
       render: (_: unknown, r: TrafficAccountItem) => renderField(c, r),
     })),
     {
-      title: '归属客服', key: '__owner', width: 110,
+      title: '归属客服', key: '__owner', width: 64, align: 'right' as const,
+      filters: groupFilters(['__owner']),
+      filterSearch: true,
+      onFilter: (value: any, r: TrafficAccountItem) => filterToken(r, '__owner') === String(value),
       render: (_: unknown, r: TrafficAccountItem) =>
         canReassignOwner ? (
           <Select
@@ -880,7 +1155,8 @@ const TrafficAccountPage: React.FC = () => {
             options={ownerOptionsFor(r)}
             onChange={(v) => reassignOwner(r, v)}
             popupMatchSelectWidth={false}
-            style={{ width: 96, fontSize: 12 }}
+            suffixIcon={null}
+            style={{ width: 60, fontSize: 10 }}
           />
         ) : (
           <span style={{ whiteSpace: 'nowrap' }}>{r.user?.displayName || r.user?.username || '-'}</span>
@@ -889,9 +1165,9 @@ const TrafficAccountPage: React.FC = () => {
     {
       // 四个按钮去掉图标、统一字号后一行放得下：带图标要 228px，原来列宽 150 直接把「删除」挤出了可见区。
       // 184 是「笔记 编辑 换号 删除」四个按钮排一行真正要的宽度（176 时删除按钮右边缘被切 4px，老板 2026-09-28）。
-      title: '操作', key: 'actions', width: 184, fixed: 'right' as const,
+      title: '操作', key: 'actions', width: 160, fixed: 'right' as const,
       render: (_: unknown, r: TrafficAccountItem) => (
-        <Space size={4}>
+        <Space size={4} style={{ width: '100%' }}>
           <Button size="small" style={{ fontSize: 11, height: 22, padding: '0 6px' }} onClick={() => openNotes(r)}>笔记</Button>
           <Button size="small" style={{ fontSize: 11, height: 22, padding: '0 6px' }} onClick={() => openEdit(r)}>编辑</Button>
           {r.status !== 'INACTIVE' && (
@@ -909,15 +1185,40 @@ const TrafficAccountPage: React.FC = () => {
 
   // 正常账号和已弃用账号分开显示；当前视图内再按编号顺序排列。
   const sortedItems = React.useMemo(() => {
+    const kw = filterKeyword.trim().toLowerCase();
     const list = items
-      .filter((it) => it.status === activeStatus)
-      .filter((it) => activeType === '全部' || it.type === activeType);
+      .filter((it) => {
+        if (specialFilter === 'stopped30') return isStoppedOver30(it);
+        if (specialFilter === 'clean30') return !hasRecentRisk(it);
+        if (specialFilter === 'either') return isStoppedOver30(it) || !hasRecentRisk(it);
+        return it.status === activeStatus;
+      })
+      .filter((it) => activeType === '全部' || it.type === activeType)
+      .filter((it) => {
+        if (!kw) return true;
+        return [
+          it.code, it.nickname, it.accountId, it.phone, it.realName,
+          it.user?.displayName, it.user?.username, it.extra?.ipCity, it.wifiRegion,
+        ].some((v) => String(v || '').toLowerCase().includes(kw));
+      });
     return [...list].sort((a, b) => {
       const aCode = a.code?.trim() || 'ZZZZ';
       const bCode = b.code?.trim() || 'ZZZZ';
       return aCode.localeCompare(bCode, 'zh-CN', { numeric: true });
     });
-  }, [items, activeType, activeStatus]);
+  }, [items, activeType, activeStatus, filterKeyword, specialFilter]);
+
+  // 序号默认按顺序自动排；某条账号填了「序号」时以它为准，后面的自动顺延。
+  // 例如第 26 条填 27，则 26 空着，它显示 27，下一条显示 28。
+  const sequencedItems = React.useMemo(() => {
+    let seq = 0;
+    return sortedItems.map((it) => {
+      const manual = Number((it.extra as any)?.seqNo);
+      if (Number.isFinite(manual) && manual > 0) seq = Math.floor(manual);
+      else seq += 1;
+      return { ...it, __displaySeq: seq };
+    });
+  }, [sortedItems]);
 
   const banAnalysis = React.useMemo(() => {
     const buildGroups = (key: 'code' | 'ipAddress') => {
@@ -967,6 +1268,7 @@ const TrafficAccountPage: React.FC = () => {
 
   const activeCount = items.filter((it) => it.status !== 'INACTIVE').length;
   const inactiveCount = items.filter((it) => it.status === 'INACTIVE').length;
+  const filterActive = !!filterKeyword || specialFilter !== 'all';
 
   return (
     <div>
@@ -984,16 +1286,18 @@ const TrafficAccountPage: React.FC = () => {
           </Space>
         }
       />
-      <Tabs
-        activeKey={activeStatus}
-        onChange={(key) => setActiveStatus(key as 'ACTIVE' | 'INACTIVE')}
-        size="small"
-        items={[
-          { key: 'ACTIVE', label: `正常账号 (${activeCount})` },
-          { key: 'INACTIVE', label: `已弃用账号 (${inactiveCount})` },
-        ]}
-        style={{ marginBottom: 8 }}
-      />
+      {activeType !== '手机号管理' && (
+        <Tabs
+          activeKey={activeStatus}
+          onChange={(key) => setActiveStatus(key as 'ACTIVE' | 'INACTIVE')}
+          size="small"
+          items={[
+            { key: 'ACTIVE', label: `正常账号 (${activeCount})` },
+            { key: 'INACTIVE', label: `已弃用账号 (${inactiveCount})` },
+          ]}
+          style={{ marginBottom: 8 }}
+        />
+      )}
       <Tabs
         activeKey={activeType}
         onChange={setActiveType}
@@ -1001,22 +1305,60 @@ const TrafficAccountPage: React.FC = () => {
         items={[
           { key: '全部', label: '全部' },
           ...PLATFORMS.map((p) => ({ key: p, label: p })),
+          ...(canSeePhoneManager ? [{ key: '手机号管理', label: '手机号管理' }] : []),
         ]}
         style={{ marginBottom: 8 }}
       />
-      <style>{`.note-row-danger > td { background: #fff1f0 !important; } .traffic-account-form .ant-form-item { margin-bottom: 6px !important; }`}</style>
+      {activeType === '手机号管理' && canSeePhoneManager ? <PhoneNumberManager /> : (
+        <>
+      <style>{`.note-row-danger > td { background: #fff1f0 !important; } .traffic-account-form .ant-form-item { margin-bottom: 6px !important; } .traffic-compact-table .ant-table-cell { padding-left: 2px !important; padding-right: 2px !important; }`}</style>
+      <Space wrap size={6} style={{ marginBottom: 8 }}>
+        <Input
+          allowClear
+          value={filterKeyword}
+          onChange={(e) => setFilterKeyword(e.target.value)}
+          placeholder="搜编号/昵称/ID/手机/地区"
+          style={{ width: 220 }}
+        />
+        <Select
+          value={specialFilter}
+          onChange={(v) => {
+            setSpecialFilter(v);
+            if (v === 'stopped30') setActiveStatus('INACTIVE');
+          }}
+          style={{ width: 210 }}
+          options={[
+            { value: 'all', label: '全部账号' },
+            { value: 'stopped30', label: '停用 30 天以上' },
+            { value: 'clean30', label: '近 30 天无违规' },
+            { value: 'either', label: '停用30天以上 / 近30天无违规' },
+          ]}
+        />
+        {filterActive && (
+          <>
+            <Button size="small" onClick={() => { setFilterKeyword(''); setSpecialFilter('all'); }}>清除筛选</Button>
+            <Text type="secondary">筛出 {sortedItems.length} / {activeCount + inactiveCount} 条</Text>
+          </>
+        )}
+      </Space>
       <Card size="small" style={{ overflow: "auto" }}>
-        <Table
+        <div ref={tableWrapRef}>
+        <AutoFilterTable
+          className="traffic-compact-table"
           rowKey="id"
           columns={tableColumns}
-          dataSource={sortedItems}
+          dataSource={sequencedItems}
           loading={loading}
           size="small"
           pagination={false}
-          style={TABLE_STYLE}
+          tableLayout="fixed"
+          style={{ ...TABLE_STYLE, width: tableWidth }}
           scroll={{ x: tableWidth }}
         />
+        </div>
       </Card>
+        </>
+      )}
 
       {/* 账号编辑/新增 */}
       <Modal
@@ -1049,96 +1391,181 @@ const TrafficAccountPage: React.FC = () => {
                 </Form.Item>
               </Col>
             )}
-            <Col span={8}><Form.Item name="ipAddress" label="IP"><Input placeholder="手动填写当前 IP" /></Form.Item></Col>
             <Col span={8}>
-              <Form.Item name="ipCity" label="IP归属城市" tooltip="输入城市关键字，例如输入「山」可带出山东、山西">
-                <AutoComplete
-                  options={CITY_OPTIONS.map((v) => ({ value: v }))}
-                  filterOption={(input, option) => String(option?.value || '').includes(input)}
-                  placeholder="输入城市，例如 山 → 山东 / 山西"
-                  allowClear
-                />
+              <Form.Item name="networkType" label="网络方式" tooltip="代理机房 IP 和手机卡二选一；手机卡只能从手机号管理里选">
+                <Select options={[{ value: '代理机房IP', label: '代理机房 IP' }, { value: '手机卡', label: '手机卡' }]} />
               </Form.Item>
             </Col>
+            {watchedNetworkType === '手机卡' ? (
+              <Col span={16}>
+                <Form.Item
+                  name="simNumber"
+                  label="手机卡"
+                  rules={[{ required: true, message: '请选择手机卡' }]}
+                  extra={selectedSimOperator ? `运营商：${selectedSimOperator}` : '只显示还没被别的账号使用的手机卡'}
+                >
+                  <Select
+                    showSearch
+                    allowClear
+                    optionFilterProp="label"
+                    placeholder="从手机号管理里选择手机卡"
+                    options={simSelectOptions}
+                  />
+                </Form.Item>
+              </Col>
+            ) : (
+              <>
+                <Col span={8}><Form.Item name="ipAddress" label="IP"><Input placeholder="手动填写当前 IP" /></Form.Item></Col>
+                <Col span={8}>
+                  <Form.Item name="ipCity" label="IP归属城市" tooltip="输入城市关键字，例如输入「山」可带出山东、山西">
+                    <AutoComplete
+                      options={CITY_OPTIONS.map((v) => ({ value: v }))}
+                      filterOption={(input, option) => String(option?.value || '').includes(input)}
+                      placeholder="输入城市，例如 山 → 山东 / 山西"
+                      allowClear
+                    />
+                  </Form.Item>
+                </Col>
+              </>
+            )}
             <Col span={8}><Form.Item name="keywords" label="关键词"><Input placeholder="例如 三角洲 / 上分" /></Form.Item></Col>
-            <Col span={8}><Form.Item name="accountRole" label="人设"><Select options={ACCOUNT_ROLES.map((v) => ({ value: v, label: v }))} placeholder="情绪娱乐/技术上分/避坑干货" allowClear /></Form.Item></Col>
+            <Col span={8}><Form.Item name="accountRole" label="类型"><Select options={ACCOUNT_ROLES.map((v) => ({ value: v, label: v }))} placeholder="情绪娱乐号 / 技术上分号 / 避坑干货号" allowClear /></Form.Item></Col>
             <Col span={8}>
-              <Form.Item name="accountStyle" label="账号风格">
+              <Form.Item name="accountStyle" label="人设">
                 <Select
                   allowClear
                   showSearch
                   optionFilterProp="label"
-                  placeholder={watchedRole ? `选择${watchedRole}下的风格` : '先选人设，再选风格'}
+                  placeholder={watchedRole ? `选择${watchedRole}下的人设` : '先选类型，再选人设'}
                   options={stylePresets.map((s) => ({ value: s, label: s }))}
                 />
               </Form.Item>
             </Col>
             <Col span={8}><Form.Item name="nickname" label="昵称" rules={[{ required: true, message: '请输入昵称' }]}><Input placeholder="昵称" /></Form.Item></Col>
+            <Col span={8}><Form.Item name="seqNo" label="序号" tooltip="留空自动排；填了就以这个数字为准，前面的空号会保留"><InputNumber style={{ width: '100%' }} min={1} placeholder="留空自动，例如 27" /></Form.Item></Col>
             <Col span={8}><Form.Item name="accountId" label="ID"><Input placeholder="账号ID / 主页链接" /></Form.Item></Col>
-            <Col span={8}><Form.Item name="wifi" label="WiFi"><Input placeholder="WiFi名称" /></Form.Item></Col>
-            <Col span={8}><Form.Item name="wifiNote" label="WiFi备注"><Input placeholder="备注" /></Form.Item></Col>
-            <Col span={8}><Form.Item name="purchaseDate" label="购买时间"><DatePicker style={{ width: '100%' }} placeholder="选择购买时间" /></Form.Item></Col>
-            <Col span={8}><Form.Item name="riskPopped" label="是否弹过风险"><Select options={YES_NO.map((v) => ({ value: v, label: v }))} allowClear /></Form.Item></Col>
+            {watchedNetworkType !== '手机卡' && (
+              <>
+                <Col span={8}><Form.Item name="wifi" label="WiFi"><Input placeholder="WiFi名称" /></Form.Item></Col>
+                <Col span={8}><Form.Item name="wifiNote" label="WiFi备注"><Input placeholder="备注" /></Form.Item></Col>
+                <Col span={8}><Form.Item name="purchaseDate" label="购买时间"><DatePicker style={{ width: '100%' }} placeholder="选择购买时间" /></Form.Item></Col>
+              </>
+            )}
+            <Col span={8}><Form.Item name="disabledAt" label="停用时间"><DatePicker style={{ width: '100%' }} placeholder="选择停用时间" /></Form.Item></Col>
+            <Col span={8}><Form.Item name="enabledAt" label="启用时间"><DatePicker style={{ width: '100%' }} placeholder="选择启用时间" /></Form.Item></Col>
             <Col span={24}>
-              <Form.List name="riskNotes" initialValue={[{ date: null, permanent: false, note: '', screenshotUrl: '' }]}>
+              <Form.List name="riskNotes" initialValue={[{ date: null, penaltyType: '永久', penaltyEndDate: null, note: [], screenshotUrl: '', screenshotUrls: [], adviceNote: '' }]}>
                 {(fields, { add, remove }) => (
                   <>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                       <Text strong>风险记录（日期 / 永久 / 备注 / 截图）</Text>
-                      <Button type="dashed" size="small" icon={<PlusOutlined />} onClick={() => add({ date: null, permanent: false, note: '', screenshotUrl: '' })}>
+                      <Button type="dashed" size="small" icon={<PlusOutlined />} onClick={() => {
+                        const nextIndex = fields.length;
+                        add({ date: null, penaltyType: '永久', penaltyEndDate: null, note: [], screenshotUrl: '', screenshotUrls: [] });
+                        // 等新行渲染完再滚到它，避免列表长的时候点完没反应
+                        window.setTimeout(() => {
+                          document.getElementById(`risk-note-${nextIndex}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }, 80);
+                      }}>
                         添加风险记录
                       </Button>
                     </div>
-                    {fields.map(({ key, name, ...rest }) => (
-                      <Row gutter={8} key={key} align="top">
+                    {fields.map(({ key, name, ...rest }, index) => (
+                      <Row gutter={8} key={key} align="top" id={`risk-note-${name}`}>
+                        <Col span={24}>
+                          <Text strong style={{ display: 'inline-block', marginBottom: 4, color: BRAND.primary }}>
+                            风险记录 {index + 1}
+                          </Text>
+                        </Col>
                         <Col span={4}>
                           <Form.Item {...rest} name={[name, 'date']} label="日期">
                             <DatePicker style={{ width: '100%' }} placeholder="选择日期" />
                           </Form.Item>
                         </Col>
-                        <Col span={3}>
-                          <Form.Item {...rest} name={[name, 'permanent']} label="永久" valuePropName="checked">
-                            <Checkbox>永久</Checkbox>
+                        <Col span={4}>
+                          <Form.Item {...rest} name={[name, 'penaltyType']} label="处罚">
+                            <Select
+                              options={[
+                                { value: '永久', label: '永久' },
+                                { value: '一次性', label: '一次性处罚' },
+                              ]}
+                            />
                           </Form.Item>
                         </Col>
-                        <Col span={8}>
+                        <Col span={4}>
+                          <Form.Item noStyle shouldUpdate={(p, c) => p.riskNotes?.[name]?.penaltyType !== c.riskNotes?.[name]?.penaltyType}>
+                            {() => (
+                              <Form.Item {...rest} name={[name, 'penaltyEndDate']} label="处罚截止">
+                                <DatePicker
+                                  style={{ width: '100%' }}
+                                  disabled={form.getFieldValue(['riskNotes', name, 'penaltyType']) !== '一次性'}
+                                  placeholder="一次性截止"
+                                />
+                              </Form.Item>
+                            )}
+                          </Form.Item>
+                        </Col>
+                        <Col span={7}>
                           <Form.Item {...rest} name={[name, 'note']} label="备注">
                             <Select
+                              mode="multiple"
                               allowClear
                               showSearch
                               optionFilterProp="label"
-                              placeholder={riskReasonOptions.length ? '选择风险原因（店长在设置里维护）' : '店长还没配置风险原因选项'}
+                              placeholder={riskReasonOptions.length ? '选择风险原因，可多选（店长在设置里维护）' : '店长还没配置风险原因选项'}
                               options={riskReasonOptions.map((v) => ({ value: v, label: v }))}
                             />
                           </Form.Item>
                         </Col>
-                        <Col span={7}>
+                        <Col span={4}>
                           <Form.Item label="截图">
                             <Form.Item noStyle shouldUpdate>
                               {() => {
-                                const url = form.getFieldValue(['riskNotes', name, 'screenshotUrl']);
+                                const urls = form.getFieldValue(['riskNotes', name, 'screenshotUrls']) || [];
                                 return (
-                                  <Input
-                                    readOnly
-                                    value={url ? '已粘贴截图' : ''}
-                                    placeholder="点这里，Ctrl+V 粘贴截图"
-                                    onPaste={(e) => {
-                                      const file = getImageFileFromClipboard(e);
-                                      if (!file) return;
-                                      e.preventDefault();
-                                      void uploadRiskScreenshot(file, name);
-                                    }}
-                                  />
+                                  <>
+                                    <Input
+                                      readOnly
+                                      value={urls.length ? 'Ctrl+V 继续粘贴截图' : ''}
+                                      placeholder="点这里，Ctrl+V 粘贴截图（可多张）"
+                                      onPaste={(e) => {
+                                        const file = getImageFileFromClipboard(e);
+                                        if (!file) return;
+                                        e.preventDefault();
+                                        void uploadRiskScreenshot(file, name);
+                                      }}
+                                    />
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                                      {urls.map((u: string, i: number) => (
+                                        <Tag
+                                          key={`${u}-${i}`}
+                                          color="blue"
+                                          closable
+                                          onClose={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            const next = urls.filter((_: string, idx: number) => idx !== i);
+                                            form.setFieldValue(['riskNotes', name, 'screenshotUrls'], next);
+                                            form.setFieldValue(['riskNotes', name, 'screenshotUrl'], next[0] || '');
+                                          }}
+                                          onClick={() => setRiskGallery({ urls, index: i })}
+                                          style={{ cursor: 'pointer', margin: 0 }}
+                                        >
+                                          图{i + 1}
+                                        </Tag>
+                                      ))}
+                                    </div>
+                                  </>
                                 );
                               }}
                             </Form.Item>
                             <Form.Item {...rest} name={[name, 'screenshotUrl']} hidden><Input /></Form.Item>
-                            <Form.Item noStyle shouldUpdate>
-                              {() => {
-                                const url = form.getFieldValue(['riskNotes', name, 'screenshotUrl']);
-                                return url ? <a href={url} target="_blank" rel="noreferrer">查看截图</a> : null;
-                              }}
-                            </Form.Item>
+                            <Form.Item {...rest} name={[name, 'screenshotUrls']} hidden><Input /></Form.Item>
+                          </Form.Item>
+                        </Col>
+                        <Col span={4}>
+                          <Form.Item {...rest} name={[name, 'adviceNote']} label="账号建议备注">
+                            <Input placeholder="账号建议备注" />
                           </Form.Item>
                         </Col>
                         <Col span={2}>
@@ -1182,7 +1609,7 @@ const TrafficAccountPage: React.FC = () => {
         <Text type="secondary">统计口径：是否封禁过 = 是，或账号已弃用。</Text>
         <Divider style={{ margin: '12px 0' }} />
         <Title level={5} style={{ margin: 0 }}>按矩阵手机编号统计</Title>
-        <Table
+        <AutoFilterTable
           rowKey="key"
           size="small"
           pagination={false}
@@ -1197,7 +1624,7 @@ const TrafficAccountPage: React.FC = () => {
         />
         <Divider style={{ margin: '16px 0 12px' }} />
         <Title level={5} style={{ margin: 0 }}>按 IP 统计</Title>
-        <Table
+        <AutoFilterTable
           rowKey="key"
           size="small"
           pagination={false}
@@ -1295,7 +1722,7 @@ const TrafficAccountPage: React.FC = () => {
             <Text strong style={{ color: SEMANTIC.dangerDeep }}>⚠️ 有 {overdueFailingIds.size} 条笔记已发布超 48 小时仍在淘汰档，建议换封面/标题重写（下方已标红）。</Text>
           </div>
         )}
-        <Table
+        <AutoFilterTable
           scroll={{ x: 1717 }}
           rowKey="id"
           size="small"
@@ -1533,7 +1960,7 @@ const TrafficAccountPage: React.FC = () => {
                   message={`发现 ${planResult.audit.bannedWordCount || 0} 条风险项、${planResult.audit.duplicatePairs?.length || 0} 条重复，建议先调整后再发布`}
                 />
               )}
-              <Table
+              <AutoFilterTable
                 rowKey={(r: any) => `${r.accountNo}-${r.day}-${r.index}`}
                 size="small"
                 pagination={false}
@@ -1733,8 +2160,66 @@ const TrafficAccountPage: React.FC = () => {
           }))}
         />
       </Modal>
+
+      <Modal
+        open={!!riskGallery}
+        onCancel={() => setRiskGallery(null)}
+        footer={null}
+        width={820}
+        centered
+        zIndex={3000}
+        getContainer={() => document.body}
+        title={riskGallery ? `截图 ${riskGallery.index + 1} / ${riskGallery.urls.length}` : '截图'}
+      >
+        {riskGallery && (
+          <div style={{ textAlign: 'center' }}>
+            <div
+              style={{ maxHeight: '70vh', overflow: 'auto', border: '1px solid #f0f0f0', borderRadius: 6 }}
+              onWheel={(e) => {
+                if (!e.ctrlKey && !e.metaKey) return;
+                e.preventDefault();
+                setRiskGalleryZoom((z) => Math.min(4, Math.max(0.5, Number((z + (e.deltaY < 0 ? 0.2 : -0.2)).toFixed(1)))));
+              }}
+            >
+              <img
+                src={riskGallery.urls[riskGallery.index]}
+                alt="风险截图"
+                style={{
+                  display: 'block',
+                  margin: '0 auto',
+                  width: `${Math.round(riskGalleryZoom * 100)}%`,
+                  maxWidth: 'none',
+                  height: 'auto',
+                  borderRadius: 6,
+                  transition: 'width .15s',
+                }}
+              />
+            </div>
+            <div style={{ marginTop: 12, display: 'flex', justifyContent: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <Button
+                disabled={riskGallery.index <= 0}
+                onClick={() => setRiskGallery((g) => g ? { ...g, index: Math.max(0, g.index - 1) } : g)}
+              >
+                ← 上一张
+              </Button>
+              <Button
+                disabled={riskGallery.index >= riskGallery.urls.length - 1}
+                onClick={() => setRiskGallery((g) => g ? { ...g, index: Math.min(g.urls.length - 1, g.index + 1) } : g)}
+              >
+                下一张 →
+              </Button>
+              <Button onClick={() => setRiskGalleryZoom((z) => Math.max(0.5, Number((z - 0.2).toFixed(1))))}>缩小 −</Button>
+              <Button onClick={() => setRiskGalleryZoom((z) => Math.min(4, Number((z + 0.2).toFixed(1))))}>放大 ＋</Button>
+              <Button onClick={() => setRiskGalleryZoom(1)}>{Math.round(riskGalleryZoom * 100)}%</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };
 
 export default TrafficAccountPage;
+
+
+

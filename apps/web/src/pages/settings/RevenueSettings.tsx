@@ -99,7 +99,7 @@ const RevenueSettings: React.FC = () => {
             <Text type="secondary" style={{ marginLeft: 8 }}>低于此金额触发低业绩警告</Text>
           </div>
           <div>
-            <Label>报账差额预警阈值</Label>
+            <Label>业绩差额预警阈值</Label>
             <InputNumber
               min={0} step={1}
               suffix="元"
@@ -107,7 +107,7 @@ const RevenueSettings: React.FC = () => {
               onChange={(v) => update('billing.report_diff_warning_yuan', v ?? 10)}
               style={{ width: 200 }}
             />
-            <Text type="secondary" style={{ marginLeft: 8 }}>系统应报与实际报账差额超过此金额即标红并推送管理端</Text>
+            <Text type="secondary" style={{ marginLeft: 8 }}>系统应报与实际业绩差额超过此金额即标红并推送管理端</Text>
           </div>
           <div>
             <Label>娱乐模式时薪</Label>

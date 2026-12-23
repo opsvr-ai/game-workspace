@@ -41,6 +41,35 @@ export function maskCustomerWechatList(orders: any[], user?: PrivacyUser | null)
 }
 
 /**
+ * 派单组客服（B组）视角：只保留服务时要用的游戏 ID / YY / KOOK / 房间码，
+ * 客户微信、二维码、小红书来源、昵称、账号 ID 全部拿掉。
+ * 截流组（A组）看自己的客户资料，不走这个函数。
+ */
+export function maskCustomerForDispatchGroup<T>(order: T): T {
+  if (!order || typeof order !== 'object') return order;
+  const src = order as any;
+  const cf = src.customFields;
+  let out: any = src;
+  if (cf && typeof cf === 'object') {
+    const next: any = { ...cf };
+    for (const key of [
+      'customerWechat',
+      'customerWechatQr',
+      'customerWechatRemark',
+      'customerNickname',
+      'customerAccountId',
+      'customerSource',
+      'customerSourceAccount',
+    ]) {
+      delete next[key];
+    }
+    out = { ...out, customFields: next };
+  }
+  if (src.customer) out = { ...out, customer: null };
+  return out;
+}
+
+/**
  * 沿革（别再把口径改回去）：
  *  - 2026-09-28：按「客服只显示自己发的单」把引流量号抹成 `***`（`canSeeSourceAccount`）；
  *  - 2026-09-30：老板「管理端的 订单管理 引流账号 怎么是 `*`？」+「所有页面显示一致」→

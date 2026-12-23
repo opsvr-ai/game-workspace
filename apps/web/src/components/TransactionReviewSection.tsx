@@ -1,3 +1,4 @@
+import AutoFilterTable from './AutoFilterTable';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Card,
@@ -35,13 +36,6 @@ const statusConfig: Record<string, { color: string; label: string }> = {
   NEGOTIATING: { color: 'gold', label: '协商中' },
 };
 
-const typeConfig: Record<string, string> = {
-  NEW: '首单',
-  RENEW: '续单',
-  REPURCHASE: '复购',
-  TIP: '打赏',
-};
-
 const TransactionReviewSection: React.FC = () => {
   const user = useAuthStore((s) => s.user);
   const isCompanion = user?.role === UserRole.COMPANION;
@@ -62,7 +56,7 @@ const TransactionReviewSection: React.FC = () => {
       const { data } = await billingApi.list();
       setRows(data.data ?? []);
     } catch {
-      message.error('加载报账审核失败');
+      message.error('加载业绩审核失败');
     } finally {
       setLoading(false);
     }
@@ -172,11 +166,6 @@ const TransactionReviewSection: React.FC = () => {
       render: (_: unknown, r: any) => r.companion?.user?.username || '-',
     },
     {
-      title: '订单',
-      width: 70,
-      render: (_: unknown, r: any) => typeConfig[r.order?.type] || r.order?.type || '-',
-    },
-    {
       title: '支付方式',
       dataIndex: 'paymentMethod',
       width: 90,
@@ -240,11 +229,11 @@ const TransactionReviewSection: React.FC = () => {
 
   return (
     <Card
-      title="订单报账审核"
+      title="订单业绩审核"
       extra={<Button size="small" icon={<ReloadOutlined />} onClick={fetchList} loading={loading}>刷新</Button>}
       style={{ marginTop: 16 }}
     >
-      <Table
+      <AutoFilterTable
         scroll={{ x: 930 }}
         size="small"
         rowKey="id"
@@ -252,7 +241,7 @@ const TransactionReviewSection: React.FC = () => {
         dataSource={rows}
         loading={loading}
         pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 条` }}
-        locale={{ emptyText: '暂无报账记录' }}
+        locale={{ emptyText: '暂无业绩记录' }}
       />
 
       <Modal
@@ -265,7 +254,7 @@ const TransactionReviewSection: React.FC = () => {
         cancelText="取消"
         destroyOnClose
       >
-        <Text>原报账金额：</Text>
+        <Text>原业绩金额：</Text>
         <Text strong>¥{adjustTarget?.amount?.toFixed(1) ?? '0.00'}</Text>
         <div style={{ marginTop: 12 }}>
           <Text>调整为：</Text>

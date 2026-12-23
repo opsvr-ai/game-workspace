@@ -131,9 +131,9 @@ const StudioSettings: React.FC = () => {
       >
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <div style={{ borderTop: '1px solid #f0f0f0', paddingTop: 12, marginTop: 8 }}>
-            <Label>CS 报账系统权限</Label>
+            <Label>CS 业绩系统权限</Label>
             <Switch checked={config?.['billing.cs_access'] === true} onChange={(v) => update('billing.cs_access', v)} />
-            <Text type="secondary" style={{ marginLeft: 8 }}>开启后客服角色可查看报账系统</Text>
+            <Text type="secondary" style={{ marginLeft: 8 }}>开启后客服角色可查看业绩系统</Text>
           </div>
         </Space>
       </Card>
@@ -199,7 +199,6 @@ const StudioSettings: React.FC = () => {
                   'options.contact_results': config?.['options.contact_results'] ?? [],
                   'options.finish_results': config?.['options.finish_results'] ?? [],
                   'options.fail_reasons': config?.['options.fail_reasons'] ?? [],
-                  'traffic.risk_reasons': config?.['traffic.risk_reasons'] ?? [],
                 }, '下拉选项');
                 setSavingOptions(false);
               }}
@@ -223,11 +222,6 @@ const StudioSettings: React.FC = () => {
           label="未完成原因选项"
           tags={config?.['options.fail_reasons'] ?? []}
           onChange={(tags) => update('options.fail_reasons', tags)}
-        />
-        <TagListEditor
-          label="账号风险原因选项"
-          tags={config?.['traffic.risk_reasons'] ?? []}
-          onChange={(tags) => update('traffic.risk_reasons', tags)}
         />
       </Card>
 

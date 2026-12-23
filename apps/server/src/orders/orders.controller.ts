@@ -7,12 +7,28 @@ import { CreateOrderDto } from './dto/create-order.dto';
 import { UserRole } from '@chunlv/shared';
 import type { ApiResponse } from '@chunlv/shared';
 import { CustomerSourceMaskInterceptor } from '../common/customer-source-mask.interceptor';
+import { maskCustomerForDispatchGroup } from '../common/order-privacy';
 
 @Controller()
 @UseGuards(AuthGuard('jwt'), RolesGuard)
 @UseInterceptors(CustomerSourceMaskInterceptor)
 export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
+
+  @Get('orders/anomaly-ranking')
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.CS)
+  async anomalyRanking(@Req() req: any, @Query('days') days?: string): Promise<ApiResponse<unknown>> {
+    const range = Math.min(90, Math.max(1, Number(days) || 7));
+    const since = new Date(Date.now() - range * 24 * 3600 * 1000);
+    const where: any = {
+      startedAt: { gte: since },
+      companionId: { not: null },
+      OR: [{ pauseCount: { gt: 0 } }, { overtimeAlertCount: { gt: 0 } }],
+    };
+    if (req.user.role !== 'OWNER') where.parentOrder = { studioId: req.user.studioId || null };
+    const data = await this.ordersService.anomalyRanking(where);
+    return { code: 200, message: 'ok', data };
+  }
 
   @Post('orders')
   @Roles(UserRole.CS, UserRole.ADMIN, UserRole.OWNER, UserRole.COMPANION)
@@ -24,12 +40,25 @@ export class OrdersController {
   @Get('orders/pool')
   async findPool(@Req() req: any): Promise<ApiResponse<unknown>> {
     const data = await this.ordersService.findPool(req.user?.companionId, req.user?.studioId);
+    if (req.user?.role === 'CS' && (await this.ordersService.isOnlineClubOf(req.user.id))) {
+      const group = await this.ordersService.csGroupOf(req.user.id);
+      // 线上俱乐部客服还没被店长分组：先不给订单池，等分组后再看
+      if (!group) return { code: 200, message: 'ok', data: [] };
+      if (group === 'DISPATCH') {
+        return { code: 200, message: 'ok', data: (data as any[]).map(maskCustomerForDispatchGroup) };
+      }
+    }
     return { code: 200, message: 'ok', data };
   }
 
   @Get('orders/urgent')
   @Roles(UserRole.CS, UserRole.ADMIN, UserRole.OWNER)
   async urgent(@Req() req: any): Promise<ApiResponse<unknown>> {
+    if (req.user?.role === 'CS' && (await this.ordersService.isOnlineClubOf(req.user.id))) {
+      if (!(await this.ordersService.csGroupOf(req.user.id))) {
+        return { code: 200, message: 'ok', data: [] };
+      }
+    }
     const data = await this.ordersService.findUrgent(req.user?.studioId, req.user);
     return { code: 200, message: 'ok', data };
   }
@@ -38,6 +67,13 @@ export class OrdersController {
   @Roles(UserRole.COMPANION)
   async pendingStart(@Req() req: any): Promise<ApiResponse<unknown>> {
     const data = await this.ordersService.findPendingStart(req.user?.companionId);
+    return { code: 200, message: 'ok', data };
+  }
+
+  @Get('orders/my-active-session')
+  @Roles(UserRole.COMPANION)
+  async myActiveSession(@Req() req: any): Promise<ApiResponse<unknown>> {
+    const data = await this.ordersService.findMyActiveSession(req.user?.companionId);
     return { code: 200, message: 'ok', data };
   }
 
@@ -430,6 +466,25 @@ export class OrdersController {
    * 订单结果反馈：成功 / 不成功（老板 2026-10-06：接单方自己点）。
    * 「不成功」必须带截图（evidence: string[]，走 /upload/screenshot 上传后拿到的 URL）。
    */
+  @Post('orders/:id/outflow')
+  @Roles(UserRole.CS, UserRole.ADMIN, UserRole.OWNER)
+  async setOutflow(@Param('id') id: string, @Body() body: any): Promise<ApiResponse<unknown>> {
+    const data = await this.ordersService.setOutflow(
+      id,
+      String(body?.counterpart || ''),
+      Number(body?.amount) || 0,
+      body?.workWechatId,
+    );
+    return { code: 200, message: '已更新转出', data };
+  }
+
+  @Post('orders/:id/customer-inflow')
+  @Roles(UserRole.CS, UserRole.ADMIN, UserRole.OWNER)
+  async setCustomerInflow(@Param('id') id: string, @Body() body: any): Promise<ApiResponse<unknown>> {
+    const data = await this.ordersService.setCustomerInflow(id, Number(body?.amount) || 0, body?.workWechatId);
+    return { code: 200, message: '已更新客户转入', data };
+  }
+
   @Post('orders/:id/outcome')
   @Roles(UserRole.COMPANION, UserRole.CS, UserRole.ADMIN, UserRole.OWNER)
   async recordOutcome(@Param('id') id: string, @Req() req: any, @Body() body: any): Promise<ApiResponse<unknown>> {
@@ -655,6 +710,19 @@ export class OrdersController {
   async broadcastPartnerInvite(@Param('sessionId') sessionId: string): Promise<ApiResponse<unknown>> {
     const data = await this.ordersService.broadcastPartnerInvite(sessionId);
     return { code: 200, message: '已广播找搭档', data };
+  }
+
+  @Put('sessions/:sessionId/start-single')
+  @Roles(UserRole.COMPANION)
+  async startSingleSession(@Param('sessionId') id: string, @Req() req: any, @Body() body: any): Promise<ApiResponse<unknown>> {
+    const data = await this.ordersService.startSingleSession(id, req.user.companionId, {
+      claimedMode: body?.claimedMode,
+      claimedPrice: body?.claimedPrice,
+      transferScreenshotUrl: body?.transferScreenshotUrl,
+      duration: body?.duration,
+      useDeposit: body?.useDeposit,
+    });
+    return { code: 200, message: '已按单陪开始', data };
   }
 
   @Put('sessions/:sessionId/start')

@@ -4,11 +4,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { WsGateway } from '../ws/ws.gateway';
 import { resolveConfigsRaw } from '../common/studio-config';
 import { settlementMonthRange } from '../common/business-day';
-import { PoolScope } from '@chunlv/shared';
+// imported PoolScope removed: 2026-10-29 统计不再区分入池方式
 import { orderUnits, outcomeOf } from '../common/order-outcome';
 
 /**
- * 客服微信收款 / 资金流水 / 对账（从 OrdersService 拆出的子域服务）。
+ * 客服微信收款 / 资金业绩 / 对账（从 OrdersService 拆出的子域服务）。
  *
  * 方法体原样搬运，行为与拆分前完全一致：不改 HTTP 路由、响应字段、数据库 schema、
  * socket 事件名、业务口径与线上配置键。OrdersService 保留同名方法做门面委托，
@@ -178,10 +178,8 @@ export class CsFinanceService {
         companionId: { not: null },
         status: { not: 'CANCELLED' },
         AND: [
-          // 「线下→线上流转」= poolScope 不是 ONLINE_FIRST（含历史 null）。
-          // 注意：这里必须显式写 `null OR <>`，不能用 `NOT: { poolScope: ... }` ——
-          // SQL 里 `NOT (poolScope = 'x')` 对 NULL 求值还是 NULL，会把所有老单（poolScope 为 null）全过滤掉。
-          { OR: [{ poolScope: null }, { poolScope: { not: PoolScope.ONLINE_FIRST } }] },
+          // 老板 2026-10-29：只要被桥接工作室 / 线上俱乐部接走就算，
+          // 不再区分这单原来是“线下入池”还是“线上入池”。
           ...(opts?.csUserId
             ? [
                 {
@@ -205,7 +203,13 @@ export class CsFinanceService {
             studio: { select: { id: true, name: true, type: true } },
           },
         },
-        coCompanion: { include: { user: { select: { username: true } } } },
+        coCompanion: { include: { user: { select: { username: true, displayName: true } }, studio: { select: { id: true, name: true, type: true } } } },
+        sessions: {
+          select: {
+            coCompanionId: true,
+            coCompanion: { select: { user: { select: { username: true, displayName: true } }, studio: { select: { id: true, name: true, type: true } } } },
+          },
+        },
         moneyFlows: true,
       },
       orderBy: { createdAt: 'desc' },
@@ -213,19 +217,35 @@ export class CsFinanceService {
 
     const rows = orders
       .filter((o) => {
-        const compStudio = o.companion?.studio;
-        // 只留「被别家接走」的：桥接工作室（别的店）或线上俱乐部（租赁店）
-        return !!compStudio && (compStudio.id !== studioId || compStudio.type === 'RENTAL');
+        const mainStudio = o.companion?.studio;
+        const coStudio = o.coCompanion?.studio
+          || (o as any).sessions?.find((s: any) => s.coCompanion?.studio)?.coCompanion?.studio;
+        // 主陪被桥接/线上抢走，或双陪选的副陪是桥接/线上，都要显示。
+        return [mainStudio, coStudio].some(
+          (s: any) => !!s && (s.id !== studioId || s.type === 'RENTAL'),
+        );
       })
       .map((o) => {
         const cf = (o.customFields as any) || {};
-        const compStudio = o.companion!.studio!;
+        const mainStudio = o.companion!.studio!;
+        const coStudio = o.coCompanion?.studio
+          || (o as any).sessions?.find((s: any) => s.coCompanion?.studio)?.coCompanion?.studio;
+        const coUser = o.coCompanion?.user
+          || (o as any).sessions?.find((s: any) => s.coCompanion?.user)?.coCompanion?.user;
+        const compStudio = coStudio && (coStudio.id !== studioId || coStudio.type === 'RENTAL')
+          ? coStudio
+          : mainStudio;
         const isOnline = compStudio.type === 'RENTAL';
         const mission =
           cf.deltaMission === '绝密' ? '绝密' : cf.deltaMission === '机密' ? '机密' : '';
         const units = orderUnits(o as any);
         const duration = Number(o.duration) || 1;
         const gross = (Number(o.amount || 0) + Number(o.coAmount || 0)) * duration;
+        // 首单默认客户转入：机密双 35×2=70，绝密双 45×2=90；单陪按单价；多陪/多时长继续乘。
+        const unitPrice = Number(o.amount || 0) + Number(o.coAmount || 0);
+        const defaultInflowYuan = Number(
+          ((units === 2 && !Number(o.coAmount || 0) ? Number(o.amount || 0) * 2 : unitPrice) * duration).toFixed(2),
+        );
         const returnYuan = mission === '绝密' ? (juejuCents / 100) * duration * units : 0;
         const studioNetYuan = isOnline
           ? Number((gross * ((100 - clubCompanionShare) / 100)).toFixed(2))
@@ -242,7 +262,9 @@ export class CsFinanceService {
               cf.csWorkWechatName ? `客服工作微信 ${cf.csWorkWechatName}` : '',
               o.customerPaymentAccountName ? `客户付款到 ${o.customerPaymentAccountName}` : '',
               ...o.moneyFlows.map((f) =>
-                f.counterpart ? `${f.direction === 'IN' ? '转入' : '转出'} ${f.counterpart}` : '',
+                f.direction === 'IN'
+                  ? `客户转入 ¥${Number(f.amount || 0).toFixed(2)}${cf.csWorkWechatName ? ` 到 ${cf.csWorkWechatName}` : ''}`
+                  : `转 ${f.counterpart} ¥${Number(f.amount || 0).toFixed(2)}${f.settlementStatus === 'SETTLED' ? '（已结算）' : '（未结算）'}`,
               ),
             ].filter(Boolean),
           ),
@@ -264,15 +286,34 @@ export class CsFinanceService {
           duration,
           destination: isOnline ? '线上俱乐部' : '桥接工作室',
           destinationStudioName: compStudio.name || '',
+          players: [o.companion?.user?.displayName || o.companion?.user?.username, coUser?.displayName || coUser?.username]
+            .filter(Boolean).join(' + '),
+          mainCompanionName: o.companion?.user?.displayName || o.companion?.user?.username || '',
+          coCompanionName: coUser?.displayName || coUser?.username || '',
           settleMode: isOnline ? '抽成' : '首单不结',
           grossYuan: Number(gross.toFixed(2)),
+          defaultInflowYuan,
+          unitPriceYuan: Number((Number(o.amount || 0) + Number(o.coAmount || 0)).toFixed(2)),
           returnYuan: Number(returnYuan.toFixed(2)),
           studioNetYuan,
           moneyInYuan: Number(moneyIn.toFixed(2)),
           moneyOutYuan: Number(moneyOut.toFixed(2)),
           moneyWhere,
+          customerPaidTo: o.customerPaidTo || '',
+          customerPaymentAccountName: o.customerPaymentAccountName || '',
+          csWechatName: cf.csWorkWechatName || '',
+          outflows: o.moneyFlows
+            .filter((f) => f.direction === 'OUT')
+            .map((f) => ({
+              counterpart: f.counterpart || '',
+              amount: Number(f.amount || 0),
+              settled: f.settlementStatus === 'SETTLED',
+              workWechatId: f.workWechatId || '',
+            })),
           state: decision.state,
           stateReason: decision.reason,
+          outcome: o.outcome || '',
+          outcomeReason: o.outcomeReason || '',
         };
       });
 
@@ -304,13 +345,56 @@ export class CsFinanceService {
     return { month, totals: rounded, rows };
   }
 
+  async setCustomerInflow(orderId: string, amount: number, workWechatId?: string) {
+    const value = Math.max(0, Number(amount) || 0);
+    const existing = await this.prisma.orderMoneyFlow.findFirst({
+      where: { orderId, direction: 'IN' },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (existing) {
+      return this.prisma.orderMoneyFlow.update({
+        where: { id: existing.id },
+        data: { amount: value, workWechatId: workWechatId || existing.workWechatId, note: '客户转入（表格直接改）' },
+      });
+    }
+    return this.prisma.orderMoneyFlow.create({
+      data: {
+        orderId, direction: 'IN', amount: value, counterpart: '客户', counterpartType: 'CUSTOMER',
+        workWechatId: workWechatId || null, note: '客户转入（表格直接改）',
+      },
+    });
+  }
+
+  async setOutflow(orderId: string, counterpart: string, amount: number, workWechatId?: string) {
+    const value = Math.max(0, Number(amount) || 0);
+    const existing = await this.prisma.orderMoneyFlow.findFirst({
+      where: { orderId, direction: 'OUT' },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (existing) {
+      return this.prisma.orderMoneyFlow.update({
+        where: { id: existing.id },
+        data: { counterpart, amount: value, workWechatId: workWechatId || existing.workWechatId, note: '客服转出（表格直接改）' },
+      });
+    }
+    return this.prisma.orderMoneyFlow.create({
+      data: {
+        orderId, direction: 'OUT', amount: value, counterpart, counterpartType: 'COMPANION',
+        workWechatId: workWechatId || null, settlementStatus: 'PENDING', note: '客服转出（表格直接改）',
+      },
+    });
+  }
+
   async listMoneyFlows(orderId: string) {
     return this.prisma.orderMoneyFlow.findMany({ where: { orderId }, orderBy: { createdAt: 'asc' } });
   }
 
   async addMoneyFlow(
     orderId: string,
-    data: { direction: string; amount: number; counterpart: string; counterpartId?: string; note?: string },
+    data: {
+      direction: string; amount: number; counterpart: string; counterpartId?: string; note?: string;
+      workWechatId?: string; counterpartType?: string; settlementStatus?: string; settledAmount?: number;
+    },
   ) {
     return this.prisma.orderMoneyFlow.create({
       data: {
@@ -319,9 +403,14 @@ export class CsFinanceService {
         amount: data.amount,
         counterpart: data.counterpart,
         counterpartId: data.counterpartId,
+        workWechatId: data.workWechatId || null,
+        counterpartType: data.counterpartType || null,
+        settlementStatus: data.settlementStatus || null,
+        settledAt: data.settlementStatus === 'SETTLED' ? new Date() : null,
+        settledAmount: data.settlementStatus === 'SETTLED' ? Number(data.settledAmount ?? data.amount) : null,
         note: data.note,
       },
-      });
+    });
   }
 
   // 客服每个工作微信的余额 = 流入(客户转入) - 流出(转给陪玩/桥接等) - 店长转走的余额
@@ -341,21 +430,23 @@ export class CsFinanceService {
     }
 
     return wechats.map((w) => {
-      const related = orders.filter(
-        (o) => ((o.customFields as any) || {}).csWorkWechatName === w.wechatId,
-      );
       let inTotal = 0;
       let outTotal = 0;
-      for (const o of related) {
+      for (const o of orders) {
+        const name = String((o.customFields as any)?.csWorkWechatName || '');
         for (const f of o.moneyFlows) {
-          if (f.direction === 'IN') inTotal += f.amount;
-          else if (f.direction === 'OUT') outTotal += f.amount;
+          // 新记录直接绑 workWechatId；老记录没有 id 的按订单上的客服微信名兜底。
+          const flowWechatId = (f as any).workWechatId || (name === w.wechatId ? w.id : '');
+          if (flowWechatId !== w.id) continue;
+          if (f.direction === 'IN') inTotal += Number(f.amount || 0);
+          else if (f.direction === 'OUT') outTotal += Number(f.amount || 0);
         }
       }
       const withdrawn = withdrawnMap.get(w.id) || 0;
       return {
         id: w.id,
         wechatId: w.wechatId,
+        nickname: w.nickname || '',
         csUserId: w.csUserId,
         inTotal,
         outTotal,

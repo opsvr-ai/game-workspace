@@ -1,21 +1,56 @@
 import { Injectable, ForbiddenException, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { actorOfStudio, scopeWhere } from '../common/scope';
+import { crossStudioIds } from '../common/cross-studio';
 
 @Injectable()
 export class CompanionWechatService {
   constructor(private prisma: PrismaService) {}
 
+  /** 店长 / 老板：本店 + 桥接 + 线上俱乐部所有工作微信（订单收款微信下拉用）。 */
+  async listAllWorkWechats() {
+    const rows = await this.prisma.workWechat.findMany({
+      include: {
+        companion: { include: { user: { select: { username: true, displayName: true } } } },
+      },
+    });
+    const studioIds = [...new Set(rows.map((r) => r.studioId).filter((id): id is string => !!id))];
+    const studios = await this.prisma.studio.findMany({
+      where: { id: { in: studioIds } },
+      select: { id: true, name: true, type: true },
+    });
+    const studioMap = new Map(studios.map((s) => [s.id, s]));
+    return rows.map((w) => ({
+      id: w.id,
+      wechatId: w.wechatId,
+      nickname: w.nickname || '',
+      type: w.type,
+      studioId: w.studioId,
+      studioName: (w.studioId ? studioMap.get(w.studioId)?.name : '') || '',
+      studioType: (w.studioId ? studioMap.get(w.studioId)?.type : '') || '',
+      companionName: w.companion?.user?.displayName || w.companion?.user?.username || '',
+    }));
+  }
+
   async listWorkWechats(studioId: string, user?: any) {
     // 统一作用域：严格本店（没有店就一条都不给；老代码 `{ studioId }` 的 null 语义不变）
     const where: any = scopeWhere(actorOfStudio(studioId, 'ADMIN'));
+    // 老板指定 hanlei1 可以在线下工作室和线上俱乐部之间调工作微信归属
+    const crossIds = await crossStudioIds(this.prisma, user);
+    if (crossIds.length) where.studioId = { in: crossIds };
     // 客服（老板 2026-10-03 报「邵泽慧怎么不显示陪玩的微信列表？」）：
     //  - 「陪玩工作微信」是本店的全部都要能看（客服本来就要在这张表上审核陪玩提的号，
     //    也要知道哪个号在谁手里）——以前这里一刀切成 `type='STUDIO' AND csUserId=我`，
     //    于是「陪玩工作微信」那一栏永远是空的；
     //  - 「客服工作微信」仍然只看绑给自己的那些（别去动别的客服的号）。
     if (user?.role === 'CS') {
-      where.OR = [{ type: 'COMPANION' }, { type: 'STUDIO', csUserId: user.id }];
+      // 「陪玩工作微信」本店的全部都要能看；「客服工作微信」看绑给自己的。
+      // 线上俱乐部客服可能被线下店长跨店划拨微信：她绑定的 STUDIO 微信不管属于哪个店都要显示。
+      where.OR = [
+        { studioId: user.studioId, type: 'COMPANION' },
+        { type: 'STUDIO', csUserId: user.id },
+      ];
+      delete where.studioId;
     }
     // 陪玩选择微信：俱乐部里的陪玩只看自己的微信，工作室里的陪玩只看本工作室的陪玩微信
     else if (user?.role === 'COMPANION' && user.companionId) {
@@ -65,7 +100,7 @@ export class CompanionWechatService {
       select: { studioId: true },
     });
     if (!companion) throw new NotFoundException('陪玩不存在');
-    if (wechat.studioId !== companion.studioId) {
+    if (wechat.studioId && wechat.studioId !== companion.studioId) {
       throw new ForbiddenException('微信与陪玩不属于同一工作室，禁止跨工作室绑定');
     }
     // Unbind any existing wechat already bound to this companion
@@ -73,15 +108,24 @@ export class CompanionWechatService {
       where: { companionId },
       data: { companionId: null, status: 'AVAILABLE' },
     });
-    return this.prisma.workWechat.update({ where: { id }, data: { companionId, status: 'BOUND' } });
+    return this.prisma.workWechat.update({
+      where: { id },
+      data: { type: 'COMPANION', companionId, csUserId: null, status: 'BOUND', studioId: companion.studioId },
+    });
   }
 
   async unbindWechat(id: string) {
-    return this.prisma.workWechat.update({ where: { id }, data: { companionId: null, status: 'AVAILABLE' } });
+    // 老板 2026-12-08：「解绑就是解除一切」——陪玩、客服、工作室归属全部清掉，
+    // 这个微信号回到未分配状态，不再挂在任何店名下。
+    return this.prisma.workWechat.update({
+      where: { id },
+      data: { companionId: null, csUserId: null, status: 'AVAILABLE', studioId: null },
+    });
   }
 
-  async bindCsUser(id: string, csUserId: string) {
-    // 隐私：微信和客服必须属于同一工作室，禁止跨工作室/俱乐部绑定
+  async bindCsUser(id: string, csUserId: string, actor?: any) {
+    // 隐私：微信和客服必须属于同一工作室，禁止跨工作室/俱乐部绑定。
+    // 例外：老板指定的 hanlei1 可以在自己的线下工作室和线上俱乐部之间调配客服微信。
     const wechat = await this.prisma.workWechat.findUnique({ where: { id } });
     if (!wechat) throw new NotFoundException('微信不存在');
     const csUser = await this.prisma.user.findUnique({
@@ -89,19 +133,35 @@ export class CompanionWechatService {
       select: { studioId: true },
     });
     if (!csUser) throw new NotFoundException('客服不存在');
-    if (wechat.studioId !== csUser.studioId) {
+    const crossIds = await crossStudioIds(this.prisma, actor);
+    const crossAllowed =
+      !wechat.studioId ||
+      (crossIds.includes(wechat.studioId) && crossIds.includes(csUser.studioId || ''));
+    if (wechat.studioId && wechat.studioId !== csUser.studioId && !crossAllowed) {
       throw new ForbiddenException('微信与客服不属于同一工作室，禁止跨工作室绑定');
     }
     // 一个工作微信只能绑定给一个客服，但一个客服可以绑定多个工作微信。
     // 这里不再解绑该客服名下其他微信，避免绑定新微信时把旧的自动挤掉。
     return this.prisma.workWechat.update({
       where: { id },
-      data: { csUserId, companionId: null, status: 'BOUND' },
+      data: {
+        type: 'STUDIO',
+        csUserId,
+        companionId: null,
+        status: 'BOUND',
+        // 老板 2026-12-08：跨店划拨给线上客服后，微信要跟着人走；
+        // 不能还挂在线下工作室，否则客服列表和统计都会按旧店算。
+        studioId: csUser.studioId || wechat.studioId || null,
+      },
     });
   }
 
   async unbindCsUser(id: string) {
-    return this.prisma.workWechat.update({ where: { id }, data: { csUserId: null, status: 'AVAILABLE' } });
+    // 同上：解绑就是解除一切，公众号 / 工作室 / 客服绑定全部清空
+    return this.prisma.workWechat.update({
+      where: { id },
+      data: { companionId: null, csUserId: null, status: 'AVAILABLE', studioId: null },
+    });
   }
 
   async deleteWorkWechat(id: string, user?: any) {
@@ -199,7 +259,11 @@ export class CompanionWechatService {
   }
 
   /** 这个微信号能不能给这个陪玩用（别人的/客服的都不行） */
-  private async assertWechatUsable(wechatId: string, companionId: string) {
+  private async assertWechatUsable(
+    wechatId: string,
+    companionId: string,
+    opts: { allowMoveFromCs?: boolean } = {},
+  ) {
     const occupied = await this.prisma.workWechat.findUnique({
       where: { wechatId },
       select: { companionId: true, csUserId: true, type: true },
@@ -208,10 +272,10 @@ export class CompanionWechatService {
     if (occupied.companionId && occupied.companionId !== companionId) {
       throw new ConflictException('这个微信号已经绑给别的陪玩了，请联系管理端');
     }
-    if (occupied.csUserId) {
+    if (occupied.csUserId && !opts.allowMoveFromCs) {
       throw new ConflictException('这个微信号是客服在用，不能作为陪玩工作微信');
     }
-    if (!occupied.companionId && occupied.type === 'STUDIO') {
+    if (!occupied.companionId && occupied.type === 'STUDIO' && !opts.allowMoveFromCs) {
       throw new ConflictException('这个微信号是客服工作微信，不能作为陪玩工作微信');
     }
   }
@@ -276,7 +340,7 @@ export class CompanionWechatService {
       select: { studioId: true },
     });
     if (!companion) throw new NotFoundException('陪玩不存在');
-    await this.assertWechatUsable(req.wechatId, req.companionId);
+    await this.assertWechatUsable(req.wechatId, req.companionId, { allowMoveFromCs: true });
 
     const existing = await this.prisma.workWechat.findUnique({ where: { wechatId: req.wechatId } });
     const reviewedAt = new Date();

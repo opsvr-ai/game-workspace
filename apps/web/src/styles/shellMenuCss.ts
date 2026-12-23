@@ -32,4 +32,35 @@ export function installShellMenuCss(): void {
       '.ant-layout-sider .ant-menu-sub, .ant-layout-sider .ant-menu-submenu > .ant-menu, .ant-layout-sider .ant-menu-inline .ant-menu-sub, .ant-menu-dark .ant-menu-sub, .ant-menu-dark .ant-menu-submenu-popup, .ant-menu-dark .ant-menu-submenu > .ant-menu { background: var(--color-bg-sider) !important; background-color: var(--color-bg-sider) !important; }';
     document.head.appendChild(s3);
   }
+
+  // 浅色侧栏：圆角菜单项 + 选中态
+  if (!document.getElementById('light-sider-menu-css')) {
+    const s4 = document.createElement('style');
+    s4.id = 'light-sider-menu-css';
+    s4.textContent =
+      '.ant-layout-sider .ant-menu-light .ant-menu-item, .ant-layout-sider .ant-menu-light .ant-menu-submenu-title {' +
+      ' margin: 2px 4px !important; width: calc(100% - 8px) !important; height: 38px !important; line-height: 38px !important;' +
+      ' padding-inline: 12px !important; border-radius: 9px !important; color: #5c6476 !important; font-size: 13px !important; }' +
+      '.ant-layout-sider .ant-menu-light .ant-menu-item:hover, .ant-layout-sider .ant-menu-light .ant-menu-submenu-title:hover {' +
+      ' background: #f5f5fb !important; color: #3c3f52 !important; }' +
+      '.ant-layout-sider .ant-menu-light .ant-menu-item-selected {' +
+      ' background: #f0edff !important; color: #5b4bdb !important; font-weight: 650 !important; }' +
+      '.ant-layout-sider .ant-menu-light .ant-menu-submenu-selected > .ant-menu-submenu-title {' +
+      ' color: #5b4bdb !important; font-weight: 650 !important; }' +
+      '.ant-layout-sider .ant-menu-light .ant-menu-sub {' +
+      ' background: transparent !important; }' +
+      '.ant-layout-sider .ant-menu-light .ant-menu-item .ant-menu-item-icon, .ant-layout-sider .ant-menu-light .ant-menu-submenu-title .ant-menu-item-icon {' +
+      ' color: #8d94a8 !important; }' +
+      '.ant-layout-sider .ant-menu-light .ant-menu-item-selected .ant-menu-item-icon {' +
+      ' color: #5b4bdb !important; }' +
+      // 全局浅色主题里还残留着旧深色侧栏的「选中文字用白色 + 选中前蓝色竖条」规则，
+      // 在浅色菜单上会把选中项文字盖成白色（实际就是一块空白药丸），这里强制改回来。
+      '.ant-layout-sider .ant-menu-light .ant-menu-item-selected .ant-menu-title-content,' +
+      '.ant-layout-sider .ant-menu-light .ant-menu-submenu-selected > .ant-menu-submenu-title .ant-menu-title-content {' +
+      ' color: #5b4bdb !important; }' +
+      '.ant-layout-sider .ant-menu-light .ant-menu-item-selected::before,' +
+      '.ant-layout-sider .ant-menu-light .ant-menu-submenu-selected > .ant-menu-submenu-title::before {' +
+      ' display: none !important; }';
+    document.head.appendChild(s4);
+  }
 }

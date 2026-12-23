@@ -20,11 +20,11 @@ const fmtDay = (v?: string | null) => {
 };
 
 /**
- * 「我的报账微信码」（老板 2026-09-29：「每个陪玩在报账那里给他留个位置，让陪玩自己上传
- * 自己的报账微信码，每次报账点开这个码，拿手机扫一扫就可以了」）。
+ * 「我的业绩微信码」（老板 2026-09-29：「每个陪玩在业绩那里给他留个位置，让陪玩自己上传
+ * 自己的业绩微信码，每次业绩点开这个码，拿手机扫一扫就可以了」）。
  *
  * 陪玩自己传一次（可以从文件夹选，也可以直接 Ctrl+V 粘微信收款码截图），
- * 传一次以后财务在「陪玩审核 + 支取」「报账与支取统计」里点开就能扫，不用每次在群里要图。
+ * 传一次以后财务在「陪玩审核 + 支取」「业绩与支取统计」里点开就能扫，不用每次在群里要图。
  */
 const MyPayoutQrCard: React.FC = () => {
   const [url, setUrl] = useState<string | null>(null);
@@ -40,7 +40,7 @@ const MyPayoutQrCard: React.FC = () => {
       setUrl(d.payoutQrUrl || null);
       setUpdatedAt(d.payoutQrUpdatedAt || null);
     } catch {
-      /* 拉不到就当没传过，不影响报账 */
+      /* 拉不到就当没传过，不影响业绩 */
     } finally {
       setLoading(false);
     }
@@ -59,7 +59,7 @@ const MyPayoutQrCard: React.FC = () => {
       const uploaded = (data as any)?.data?.url || (data as any)?.url || '';
       if (!uploaded) throw new Error('no url');
       await companionsApi.setPayoutQr(uploaded);
-      message.success(url ? '报账微信码已换新' : '报账微信码已保存');
+      message.success(url ? '业绩微信码已换新' : '业绩微信码已保存');
       await load();
     } catch (e: any) {
       message.error(e?.response?.data?.message || '上传失败，换张图再试');
@@ -76,7 +76,7 @@ const MyPayoutQrCard: React.FC = () => {
           {url ? (
             <img
               src={url}
-              alt="我的报账微信码"
+              alt="我的业绩微信码"
               style={{ width: 132, height: 132, objectFit: 'contain', border: '1px solid #E5E7EB', borderRadius: 10, background: BG.container }}
             />
           ) : (
@@ -103,7 +103,7 @@ const MyPayoutQrCard: React.FC = () => {
 
         <div style={{ flex: 1, minWidth: 280 }}>
           <Space size={8} wrap>
-            <Text strong>我的报账微信码</Text>
+            <Text strong>我的业绩微信码</Text>
             {url ? <Tag color="green">已上传</Tag> : <Tag color="orange">还没上传</Tag>}
             {url && updatedAt && (
               <Text type="secondary" style={{ fontSize: 12 }}>上次更换：{fmtDay(updatedAt)}</Text>
@@ -111,7 +111,7 @@ const MyPayoutQrCard: React.FC = () => {
           </Space>
           <div style={{ marginTop: 6 }}>
             <Text type="secondary" style={{ fontSize: 12 }}>
-              传一次就行：财务报账、发工资的时候点开这个码，拿手机扫一扫就把钱转给你，不用每次在群里发图。
+              传一次就行：财务业绩、发工资的时候点开这个码，拿手机扫一扫就把钱转给你，不用每次在群里发图。
               换微信号 / 换收款码了，回来重新传一张覆盖掉。
             </Text>
           </div>

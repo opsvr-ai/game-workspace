@@ -70,6 +70,15 @@ export class AuthController {
     return { code: 200, message: '客户端管理员密码已更新，全店生效', data: null };
   }
 
+  /** 店长 / 老板忘了旧密码时，直接设置新的客户端管理员密码。 */
+  @UseGuards(AuthGuard('jwt'), RolesGuard)
+  @Roles(UserRole.OWNER, UserRole.ADMIN)
+  @Post('client-admin-password/reset')
+  async resetClientAdminPassword(@Body() body: { newPassword?: string }, @Request() req: any): Promise<ApiResponse<null>> {
+    await this.authService.resetClientAdminPassword(req.user?.studioId ?? null, body?.newPassword || '');
+    return { code: 200, message: '客户端管理员密码已重设，全店生效', data: null };
+  }
+
   @UseGuards(AuthGuard('jwt'), RolesGuard)
   @Roles(UserRole.OWNER)
   @Post('impersonate/:id')

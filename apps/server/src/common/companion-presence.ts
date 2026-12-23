@@ -50,6 +50,18 @@ export async function releaseCompanionIfIdle(
  * 服务结束后的 3 分钟缓冲：先保持 BUSY，不触发客户端空闲黑名单杀游戏；
  * 3 分钟内没有新服务才放回 AVAILABLE。老板 2026-10-25：点完结束服务要留时间切模式。
  */
+const pendingReleaseTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** 本人切到娱乐/休息/空闲时，取消“结束服务 3 分钟后自动放空闲”的定时器，避免它把人从娱乐状态拉回空闲后杀游戏。 */
+export function cancelScheduledRelease(companionId?: string | null): void {
+  if (!companionId) return;
+  const timer = pendingReleaseTimers.get(companionId);
+  if (timer) {
+    clearTimeout(timer);
+    pendingReleaseTimers.delete(companionId);
+  }
+}
+
 export function scheduleReleaseCompanionIfIdle(
   prisma: PrismaService,
   companionId?: string | null,
@@ -57,8 +69,11 @@ export function scheduleReleaseCompanionIfIdle(
   delayMs = 3 * 60 * 1000,
 ): void {
   if (!companionId) return;
+  cancelScheduledRelease(companionId);
   const timer = setTimeout(() => {
+    pendingReleaseTimers.delete(companionId);
     void releaseCompanionIfIdle(prisma, companionId, excludeSessionId).catch(() => {});
   }, delayMs);
   timer.unref?.();
+  pendingReleaseTimers.set(companionId, timer);
 }

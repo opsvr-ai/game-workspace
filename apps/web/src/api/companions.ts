@@ -10,6 +10,8 @@ export const companionsApi = {
   updateStatus: (id: string, status: string) =>
     http.put(`/companions/${id}/status`, { status }),
   ranking: () => http.get('/companions/ranking'),
+  customerProfit: () => http.get('/companions/me/customer-profit'),
+  customerProfitRanking: () => http.get('/companions/customer-profit-ranking'),
   sendCommand: (id: string, command: string, params?: unknown) =>
     http.post(`/companions/${id}/command`, { command, params }),
   kick: (id: string) => http.post(`/companions/${id}/kick`),
@@ -25,7 +27,7 @@ export const companionsApi = {
   setNotifyPrefs: (data: { notifyWhileBusy?: boolean; notifyWhileEntertainment?: boolean }) =>
     http.put('/companions/me/notify-prefs', data),
   wallet: () => http.get('/companions/me/wallet'),
-  /** 我的报账微信码（陪玩自己上传的收款码） */
+  /** 我的业绩微信码（陪玩自己上传的收款码） */
   payoutQr: () => http.get('/companions/me/payout-qr'),
   setPayoutQr: (url: string) => http.put('/companions/me/payout-qr', { url }),
   requestWithdraw: (amount: number) => http.post('/companions/me/withdraw', { amount }),

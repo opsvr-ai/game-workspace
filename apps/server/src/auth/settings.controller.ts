@@ -168,7 +168,13 @@ export class SettingsController {
     const SENSITIVE_PREFIXES = ['identity.', 'jwt.', 'secret', 'ai.', 'turn.'];
     const keys = keysStr ? keysStr.split(',').map((k) => k.trim()) : Object.keys(DEFAULT_CONFIGS);
     const isOwner = req?.user?.role === 'OWNER';
-    const safeKeys = keys.filter((k) => isOwner || !SENSITIVE_PREFIXES.some((p) => k.startsWith(p)));
+    const isAdmin = req?.user?.role === 'ADMIN';
+    // 手机号管理只给店长看：老板 / 客服 / 陪玩即使直接调接口也拿不到真实内容。
+    const safeKeys = keys.filter(
+      (k) =>
+        (isOwner || !SENSITIVE_PREFIXES.some((p) => k.startsWith(p))) &&
+        (k !== 'traffic.phone_numbers' || isAdmin),
+    );
     // 老板可以多传一个 studioId 去看某家店的生效值（用来查看 / 恢复那家店的自定义）
     const studioId = isOwner
       ? studioIdParam || (req?.user?.studioId as string) || null

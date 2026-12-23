@@ -577,7 +577,7 @@ export function useShellRealtime({
     },
     onReviewNotice: (data: any) => {
       // 通用「审核 / 交互」提醒（老板 2026-10-04）：
-      // 报账 / 支取 / 战绩图 / 客户删除申请 / 封存解封 / 桥接 / 注册 —— 提交方和审核方双方都能收到。
+      // 业绩 / 支取 / 战绩图 / 客户删除申请 / 封存解封 / 桥接 / 注册 —— 提交方和审核方双方都能收到。
       const isMgmt = user?.role === 'OWNER' || user?.role === 'ADMIN' || user?.role === 'CS';
       const isCompanion = user?.role === 'COMPANION';
       const audience = data?.audience;

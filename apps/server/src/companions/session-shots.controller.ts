@@ -306,6 +306,22 @@ export class SessionShotsController {
     scheduleReleaseCompanionIfIdle(this.prisma, session.companionId, id, timing.bufferMs);
     scheduleReleaseCompanionIfIdle(this.prisma, session.coCompanionId, id, timing.bufferMs);
 
+    // 最后一段服务也结束时，把订单从「进行中 / CONFIRMED」收口成 DONE。
+    // 双陪主陪先结束时另一段还是 ACTIVE，不会误关；等副陪也结束才收口。
+    const remainingActive = await this.prisma.orderSession
+      .count({
+        where: { parentOrderId: session.parentOrderId, status: 'ACTIVE', startedAt: { not: null } },
+      })
+      .catch(() => 0);
+    if (remainingActive === 0) {
+      await this.prisma.order
+        .updateMany({
+          where: { id: session.parentOrderId, status: { notIn: ['DONE', 'CANCELLED'] } },
+          data: { status: 'DONE' },
+        })
+        .catch(() => null);
+    }
+
     // 存单扣款（老板 2026-10-04：「有时候你统计的并不准，以陪玩自己输入的为准吧」）：
     // 陪玩在「结束服务」里填了金额就以他填的为准，没填才退回「实际时长 × 单价」；
     // 最多扣到客户当前存单余额（不做成负数，否则财务「未打存单预留」会被算花）。

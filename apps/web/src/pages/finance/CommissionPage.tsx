@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 import React, { useState, useEffect, useCallback } from 'react';
 import { Card, Table, Button, Space, Typography, Modal, Form, InputNumber, Select, Switch, DatePicker, Tag, Row, Col, Popconfirm } from 'antd';
@@ -184,7 +185,7 @@ const CommissionPage: React.FC = () => {
         style={{ marginBottom: 16 }}
         extra={canWrite ? <Button type="dashed" size="small" icon={React.createElement(PlusOutlined)} onClick={openCreate}>新增规则</Button> : null}
       >
-        <Table
+        <AutoFilterTable
           rowKey="id"
           size="small"
           pagination={false}
@@ -215,11 +216,11 @@ const CommissionPage: React.FC = () => {
               )}
             />
           )}
-        </Table>
+        </AutoFilterTable>
       </Card>
 
       <Card size="small" title={`${month.format('YYYY-MM')} 提成结算`}>
-        <Table
+        <AutoFilterTable
           rowKey="id"
           size="small"
           loading={loading}
@@ -250,7 +251,7 @@ const CommissionPage: React.FC = () => {
               }
             />
           )}
-        </Table>
+        </AutoFilterTable>
         <Text type="secondary" style={{ display: 'block', marginTop: 12 }}>
           📌 计算幂等：重复计算会覆盖同月同规则记录；规则快照随结算锁定，后续改规则不影响已结算月份。
         </Text>
@@ -297,3 +298,5 @@ const CommissionPage: React.FC = () => {
 };
 
 export default CommissionPage;
+
+

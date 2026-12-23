@@ -9,10 +9,11 @@ import { CompanionStatus } from '@chunlv/shared';
 import { TEXT, SEMANTIC } from '../styles/tokens';
 
 export const companionStatusConfig: Record<string, { color: string; label: string }> = {
-  AVAILABLE:     { color: 'green',  label: '空闲' },
-  BUSY:          { color: 'red',    label: '接单' },
-  ENTERTAINMENT: { color: 'gold',   label: '娱乐' },
-  RESTING:       { color: 'orange', label: '休息' },
+  // 统一口径：AVAILABLE 只是在线等单，BUSY 是真的有订单在服务；避免把「空闲等单」误当成「正在接单」。
+  AVAILABLE:     { color: 'green',  label: '空闲等单' },
+  BUSY:          { color: 'red',    label: '服务中' },
+  ENTERTAINMENT: { color: 'gold',   label: '娱乐中' },
+  RESTING:       { color: 'orange', label: '休息中' },
   OFFLINE:       { color: 'default',label: '离线' },
 };
 

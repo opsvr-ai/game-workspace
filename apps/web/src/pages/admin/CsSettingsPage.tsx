@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 import React, { useState, useEffect, useCallback } from 'react';
 import { Card, Button, Space, Typography, Row, Col, InputNumber, Divider, Table, Select, Tag, Switch, Modal } from 'antd';
@@ -85,6 +86,7 @@ const CsSettingsPage: React.FC = () => {
       const { data: res } = await financeApi.commission.saveCsProfile({
         userId: row.userId,
         poolScope: row.poolScope,
+        csGroup: row.csGroup,
         baseSalaryYuan: blank ? null : Number(row.baseSalaryYuan),
         commissionConfig: row.commissionConfig ?? null,
       });
@@ -307,7 +309,7 @@ const CsSettingsPage: React.FC = () => {
           点「单独一套」能给某个人单独定提成（线下比例 / 保底、桥接单价与阶梯、线上口径与单价），
           **留空的项还是用本店那一套**；想让他回到本店一套，点弹窗里的「清空」。
         </Text>
-        <Table
+        <AutoFilterTable
           scroll={{ x: 780 }}
           style={{ marginTop: 12 }}
           rowKey="userId"
@@ -320,6 +322,25 @@ const CsSettingsPage: React.FC = () => {
               title: '客服',
               dataIndex: 'displayName',
               render: (v: string, r: any) => v || r.username,
+            },
+            {
+              title: '客服分组',
+              dataIndex: 'csGroup',
+              width: 160,
+              render: (v: string, r: any) => (
+                <Select
+                  size="small"
+                  style={{ width: 130 }}
+                  value={v || 'UNASSIGNED'}
+                  onChange={(next) => patchProfile(r.userId, { csGroup: next })}
+                  options={[
+                    { value: 'UNASSIGNED', label: '待分组' },
+                    { value: 'LEAD', label: '截流组（A组）' },
+                    { value: 'DISPATCH', label: '派单组（B组）' },
+                    { value: 'BOTH', label: '两组都能用' },
+                  ]}
+                />
+              ),
             },
             {
               title: '默认派单范围',
@@ -453,3 +474,4 @@ const CsSettingsPage: React.FC = () => {
 };
 
 export default CsSettingsPage;
+

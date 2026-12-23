@@ -29,7 +29,7 @@ describe('整站启动冒烟（不连后端）', () => {
     // 而这一页的模块是渲染时才真正 transform 的 —— 第一次跑 vitest 没有缓存，本机实测要十来秒。
     // 所以这条断言要单独放宽等待（findBy* 默认只等 1 秒，跑全量测试时会被 CPU 抢占拖红）。
     // 放宽的是「等多久」，不是「等什么」：等不到这行字照样红。
-    expect(await screen.findByText('陪玩管理系统', {}, { timeout: 60_000 })).toBeInTheDocument();
+    expect(await screen.findByText('蠢驴电竞', {}, { timeout: 60_000 })).toBeInTheDocument();
   }, 120_000);
 
   it('冻结的路由表里每一条路径，在真路由里都还能匹配到', async () => {

@@ -1,3 +1,4 @@
+import AutoFilterTable from '../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002
 import React, { useEffect, useState, useCallback } from 'react';
 import { extractErrorMessage } from '../utils/error-handler';
@@ -798,7 +799,7 @@ const CustomerDetailPage: React.FC = () => {
         style={{ marginBottom: 12 }}
         extra={<Text type="secondary">{loadingOrders ? '加载中...' : `共 ${orders.length} 单`}</Text>}
       >
-        <Table
+        <AutoFilterTable
           columns={orderColumns}
           dataSource={orders}
           rowKey="id"
@@ -953,3 +954,4 @@ const CustomerDetailPage: React.FC = () => {
 };
 
 export default CustomerDetailPage;
+

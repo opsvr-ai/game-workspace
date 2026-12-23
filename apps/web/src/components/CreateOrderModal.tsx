@@ -1,6 +1,6 @@
 // craftsman-ignore: TS001,TS002
 import React, { memo, useState, useEffect, useRef } from 'react';
-import { Modal, Form, Input, Select, InputNumber, Upload, Button, Checkbox } from 'antd';
+import { Modal, Form, Input, Select, InputNumber, Upload, Button, Checkbox, Image } from 'antd';
 import { message } from '../utils/feedback';
 import { ordersApi } from '../api/orders';
 import { companionsApi } from '../api/companions';
@@ -169,6 +169,7 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
       type: editingOrder.type || 'NEW',
       gameName: editingOrder.gameName || '三角洲行动',
       serviceType: editingOrder.serviceType || cf.serviceType || 'PLAY_WITH',
+      poolScope: editingOrder.poolScope || 'OFFLINE_FIRST',
       deltaMission: cf.deltaMission,
       deltaCount: cf.deltaCount || '单',
       deltaNote: cf.deltaNote,
@@ -180,6 +181,7 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
       customerNickname: cf.customerNickname,
       customerAccountId: cf.customerAccountId,
       customerWechat: cf.customerWechat,
+      customerWechatRemark: cf.customerWechatRemark,
       customerYy: cf.customerYy,
       customerPlatformAccount: cf.customerPlatformAccount,
       customerRoomCode: cf.customerRoomCode,
@@ -299,9 +301,45 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
     }
   };
 
+  const sectionTitle = (no: number, title: string, desc?: string) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '6px 0 10px' }}>
+      <span
+        style={{
+          width: 22,
+          height: 22,
+          borderRadius: '50%',
+          background: '#eef0ff',
+          color: '#5b4bdb',
+          fontSize: 12,
+          fontWeight: 700,
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flex: '0 0 auto',
+        }}
+      >
+        {no}
+      </span>
+      <span style={{ fontSize: 14, fontWeight: 700, color: TEXT.primary }}>{title}</span>
+      {desc ? <span style={{ fontSize: 12, color: TEXT.tertiary }}>{desc}</span> : null}
+      <span style={{ height: 1, flex: 1, background: '#f0f1f5' }} />
+    </div>
+  );
+
   return (
     <Modal
-      title={editingOrder ? '修改订单信息' : directAddMode ? '添加到工作微信' : '创建订单'}
+      title={
+        <div>
+          <div style={{ fontSize: 18, fontWeight: 750, color: TEXT.primary }}>
+            {editingOrder ? '修改订单信息' : directAddMode ? '添加到工作微信' : '发布订单'}
+          </div>
+          <div style={{ fontSize: 12, color: TEXT.secondary, fontWeight: 400, marginTop: 3 }}>
+            {directAddMode
+              ? '先把客户加到工作微信，等客户要打时再发布订单'
+              : '填写客户信息、派单方式和金额，发布后客服/陪玩会收到通知'}
+          </div>
+        </div>
+      }
       open={open}
       onOk={handleOk}
       onCancel={() => {
@@ -315,7 +353,7 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
       okText={editingOrder ? '保存修改' : customerPreFill ? '开始服务' : directAddMode ? '添加到工作微信' : '发布'}
       cancelText="取消"
       destroyOnClose
-      width={520}
+      width={820}
     >
       {/* 转让留痕（老板 2026-10-03「400 订单转给王甲振，怎么没看到转让记录」）：
           订单管理里老板点开这一单走的是编辑弹窗，之前这里一个字都没有。 */}
@@ -366,6 +404,7 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
           customerSource: '小红书',
         }}
       >
+        {sectionTitle(1, '基础信息', '订单类型 / 游戏 / 服务')}
         <Form.Item name="type" label="订单类型" initialValue="NEW" rules={[{ required: true }]}>
           <Select>
             {ORDER_TYPES.map(([k, cfg]) => (
@@ -420,6 +459,7 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
         <Form.Item name="deltaNote" label="备注">
           <Input.TextArea rows={2} placeholder="补充说明" />
         </Form.Item>
+        {sectionTitle(2, '派单方式', '广播 / 指定')}
         {!directAddMode && !editingOrder && (
           <>
             {/* 老板 2026-10-01：发布订单里去掉「入池」（代码留着），
@@ -470,19 +510,30 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
             </Form.Item>
           </>
         )}
+        {editingOrder && (
+          <Form.Item name="poolScope" label="入池方式" extra="修改后重新按这个方式排；线上→线下 = 先给桥接/线上，没人接再放本店线下。">
+            <Select>
+              <Option value="OFFLINE_FIRST">线下→线上流转</Option>
+              <Option value="ONLINE_FIRST">线上→线下流转</Option>
+            </Select>
+          </Form.Item>
+        )}
         <Form.Item noStyle shouldUpdate={(p, c) => p.deltaCount !== c.deltaCount}>
           {({ getFieldValue }) => {
             const isDouble = getFieldValue('deltaCount') === '双';
             return (
-              <Form.Item name="amount" label={isDouble ? '主陪金额' : '金额'} rules={[{ required: true }]}>
-                <InputNumber
-                  min={0}
-                  style={{ width: '100%' }}
-                  placeholder="？/人/h"
-                  prefix="¥"
-                  disabled={!!editingOrder && editingOrder.status === 'DONE'}
-                />
-              </Form.Item>
+              <>
+                {sectionTitle(3, '金额与打单', '金额 / 打单时间')}
+                <Form.Item name="amount" label={isDouble ? '主陪金额' : '金额'} rules={[{ required: true }]}>
+                  <InputNumber
+                    min={0}
+                    style={{ width: '100%' }}
+                    placeholder="？/人/h"
+                    prefix="¥"
+                    disabled={!!editingOrder && editingOrder.status === 'DONE'}
+                  />
+                </Form.Item>
+              </>
             );
           }}
         </Form.Item>
@@ -536,6 +587,7 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
             </div>
           </Form.Item>
         )}
+        {sectionTitle(4, '客户信息', '来源、微信 / 房间码')}
         {roomCodeOnly ? (
           <Form.Item
             name="customerRoomCode"
@@ -619,19 +671,22 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
             <Form.Item label="客户联系方式">
               <Input.Group compact>
                 <Form.Item name="customerWechat" noStyle>
-                  <Input style={{ width: '20%' }} placeholder="微信" />
+                  <Input style={{ width: '16.66%' }} placeholder="微信 / 手机号" />
+                </Form.Item>
+                <Form.Item name="customerWechatRemark" noStyle>
+                  <Input style={{ width: '16.66%' }} placeholder="微信ID备注" />
                 </Form.Item>
                 <Form.Item name="customerYy" noStyle>
-                  <Input style={{ width: '20%' }} placeholder="YY号" />
+                  <Input style={{ width: '16.66%' }} placeholder="YY号" />
                 </Form.Item>
                 <Form.Item name="customerPlatformAccount" noStyle>
-                  <Input style={{ width: '20%' }} placeholder="KOOK号" />
+                  <Input style={{ width: '16.66%' }} placeholder="KOOK号" />
                 </Form.Item>
                 <Form.Item name="customerRoomCode" noStyle>
-                  <Input style={{ width: '20%' }} placeholder="房间码" />
+                  <Input style={{ width: '16.66%' }} placeholder="房间码" />
                 </Form.Item>
                 <Form.Item name="customerGameId" noStyle>
-                  <Input style={{ width: '20%' }} placeholder="游戏ID" />
+                  <Input style={{ width: '16.66%' }} placeholder="游戏ID" />
                 </Form.Item>
               </Input.Group>
             </Form.Item>
@@ -661,9 +716,19 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
                 <Button loading={uploading}>{customerWechatQr ? '重新上传二维码' : '上传客户微信二维码'}</Button>
               </Upload>
             </PasteImageBox>
+            {customerWechatQr ? (
+              <div style={{ marginTop: 8 }}>
+                <Image
+                  src={customerWechatQr}
+                  width={140}
+                  style={{ objectFit: 'contain', border: '1px solid #f0f0f0', borderRadius: 6, background: '#fff' }}
+                />
+              </div>
+            ) : null}
             <Form.Item name="customerWechatQr" hidden><Input /></Form.Item>
           </Form.Item>
         )}
+        {sectionTitle(5, '计费与时长', '按小时 / 按局')}
         <Form.Item name="billingMode" label="计费方式" initialValue="hour">
           <Select>
             <Option value="hour">按小时</Option>

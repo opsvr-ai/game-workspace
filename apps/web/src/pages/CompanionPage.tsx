@@ -714,7 +714,7 @@ const CompanionPage: React.FC = () => {
 
       {/* ④ Billing entry */}
       <Card size="small" style={{ marginBottom: 12 }}>
-        <Text strong>💰 报账</Text>
+        <Text strong>💰 业绩</Text>
         <br />
         <Text>
           总业绩 ¥{(wallet?.totalRevenue ?? 0).toFixed(0)} · 可支取 ¥{(wallet?.withdrawable ?? 0).toFixed(0)} · 押金 ¥
@@ -733,7 +733,7 @@ const CompanionPage: React.FC = () => {
           style={{ marginTop: 8 }}
           onClick={() => (window.location.href = '/companion/billing')}
         >
-          进入报账系统 →
+          进入业绩系统 →
         </Button>
       </Card>
 

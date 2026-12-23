@@ -98,7 +98,7 @@ export function useShellMenu({ user, navigate, directUnread, shareRatios, badges
     }> = [
       { labels: REVIEW_LABELS, count: pCount, color: SEMANTIC.danger, markSeen },
       { labels: ['工作室桥接'], count: bpCount, color: SEMANTIC.danger, markSeen: markBridgeSeen },
-      { labels: ['报账系统'], count: bCount, color: SEMANTIC.danger, markSeen: markBillingSeen },
+      { labels: ['业绩系统'], count: bCount, color: SEMANTIC.danger, markSeen: markBillingSeen },
       // 工作抽查异常（/admin/review-queue-count，见上面 reviewBadge）挂在「陪玩列表」上：
       // 点进去就是陪玩列表，能看到那个人的工作记录。以前挂在折叠的「陪玩管理」上，点不动。
       { labels: REVIEW_WORK_LABELS, count: rvCount, color: SEMANTIC.warning, markSeen: markReviewSeen },

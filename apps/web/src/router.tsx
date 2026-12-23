@@ -7,6 +7,8 @@ import AppLayout from './layouts/AppLayout';
 import LoginPage from './pages/LoginPage';
 // 独立聊天窗那一页也懒加载（它是单独一个窗口打开的，首屏用不到）。
 const ChatWindowPage = lazy(() => import('./pages/ChatWindowPage'));
+const OrderWechatPublicPage = lazy(() => import('./pages/OrderWechatPublicPage'));
+const OrderCsQrPage = lazy(() => import('./pages/admin/OrderCsQrPage'));
 
 /**
  * 路由出错时的兜底页（页面不存在 / 页面自己崩了）。
@@ -127,6 +129,7 @@ const RiskWorkbenchPage = lazy(() => import('./pages/finance/RiskWorkbenchPage')
 const ExpenseReviewPage = lazy(() => import('./pages/finance/ExpenseReviewPage'));
 const BattleScreenshotsPage = lazy(() => import('./pages/BattleScreenshotsPage'));
 const CompanionNotifySettingsPage = lazy(() => import('./pages/companion/NotifySettingsPage'));
+const ComputerCleanupPage = lazy(() => import('./pages/companion/ComputerCleanupPage'));
 const BattleScreenshotReviewPage = lazy(() => import('./pages/BattleScreenshotReviewPage'));
 const ContentCheckPage = lazy(() => import('./pages/ContentCheckPage'));
 const OrderReviewPage = lazy(() => import('./pages/admin/OrderReviewPage'));
@@ -175,6 +178,12 @@ export const router = createBrowserRouter([
     path: '/login',
     errorElement: <RouteErrorBoundary />,
     element: page(<LoginPage />),
+  },
+  {
+    // 公众号「点单」菜单跳转的公开页面：不用登录，只显示当前值班客服二维码
+    path: '/dian',
+    errorElement: <RouteErrorBoundary />,
+    element: page(<OrderWechatPublicPage />),
   },
   {
     // 独立的聊天窗口（一个联系人一个系统窗口，能最小化到任务栏 —— 老板 2026-10-05）。
@@ -257,6 +266,10 @@ export const router = createBrowserRouter([
         // 订单通知设置（老板 2026-10-08）：以前只在首页那颗 🔔 里，从「设置」菜单找不到。
         path: 'notifications',
         element: page(<CompanionNotifySettingsPage />),
+      },
+      {
+        path: 'computer-cleanup',
+        element: page(<ComputerCleanupPage />),
       },
     ],
   },
@@ -514,6 +527,10 @@ export const router = createBrowserRouter([
       {
         path: 'admin/work-wechats',
         element: page(<WorkWechatPage />),
+      },
+      {
+        path: 'admin/order-cs-qrs',
+        element: page(<OrderCsQrPage />),
       },
       {
         path: 'cs/billing',

@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BridgeService } from '../studios/bridge.service';
 import { CompanionQuotaService } from './companion-quota.service';
 import { ExcellenceService } from '../companions/excellence.service';
-import { maskCustomerWechat, maskPartnerContactView, stripPoolCustomerContact } from '../common/order-privacy';
+import { maskCustomerWechat, maskPartnerContactView, stripPoolCustomerContact, maskCustomerForDispatchGroup } from '../common/order-privacy';
 import { currentBusinessDayRange, currentBusinessDayStartCn } from '../common/business-day';
 import { resolveConfigsRaw } from '../common/studio-config';
 import { PoolScope } from '@chunlv/shared';
@@ -91,6 +91,8 @@ export class OrderQueryService {
     const now = Date.now();
     const isCompanion = !!companionId;
     const available = orders.filter((o) => {
+      // 抢单池只放出首单；续单 / 复购 / 打赏不进池子。
+      if (o.type !== 'NEW') return false;
       const cf = (o.customFields as any) || {};
       // 客服已经处理过的单子不再回到抢单池。
       if (cf.poolHandled) return false;
@@ -147,11 +149,13 @@ export class OrderQueryService {
     const taken = await this.findTakenPoolOrders(companionId, studioId);
     // 陪玩端**看不到别人单的客户联系方式**（老板 2026-10-01：「还没抢就显示微信 那还抢什么？」）。
     // 客服指定给自己的单、以及自己已经抢到的单照常看得见 —— 抢单池那一行只是给人挑单用的。
-    return [...available, ...taken].map((o) =>
-      o.companionId === companionId || o.coCompanionId === companionId
-        ? o
-        : stripPoolCustomerContact(o),
-    );
+    return [...available, ...taken]
+      .filter((o) => o.type === 'NEW')
+      .map((o) =>
+        o.companionId === companionId || o.coCompanionId === companionId
+          ? o
+          : stripPoolCustomerContact(o),
+      );
   }
 
   /**
@@ -317,10 +321,30 @@ export class OrderQueryService {
         }
       }
     } else if (user.role === 'CS') {
-      if (scope === 'mine') {
-        // 「我的单」= 自己发布的 + 自己认领的池子单：认领也是客服自己在跟的单，
-        // 漏掉它会出现「刚认领完就从列表里消失」。这个口径与 updatePayment /
-        // updateOrderInfo 里对客服的权限判断保持一致。
+      // 客服分组只对「线上俱乐部」（Studio.type = RENTAL）生效；
+      // 线下工作室的客服保持原口径，不受 A/B 分组影响。
+      const studio = await this.prisma.studio
+        .findUnique({ where: { id: user.studioId }, select: { type: true } })
+        .catch(() => null);
+      const isOnlineClub = studio?.type === 'RENTAL';
+      if (isOnlineClub) {
+        const csProfile = await this.prisma.csProfile
+          .findUnique({ where: { userId: user.id }, select: { csGroup: true } })
+          .catch(() => null);
+        const group = csProfile?.csGroup;
+        // 未分组（或 UNASSIGNED）= 还没被店长分配，账号先什么都看不到，等店长设置
+        user.csGroup = group === 'LEAD' || group === 'DISPATCH' || group === 'BOTH' ? group : null;
+        if (!user.csGroup) return { where: { id: '__unassigned__' }, pendingIncoming: [] };
+      } else {
+        user.csGroup = null;
+      }
+      if (isOnlineClub && user.csGroup === 'LEAD') {
+        where.OR = [{ csUserId: user.id }];
+      } else if (isOnlineClub) {
+        // 线上俱乐部客服（派单组 / 两组都能用）只看本俱乐部的单；不要把线下工作室
+        // 的抢单池记录一起带出来 —— 刘敏 2026-12-07 报的就是这个串店问题。
+        where.studioId = user.studioId;
+      } else if (scope === 'mine') {
         where.OR = [{ csUserId: user.id }, { claimedCsUserId: user.id }];
       } else {
         const bridgedIds = await this.bridgeService.getBridgedStudioIds(user.studioId);
@@ -660,7 +684,7 @@ export class OrderQueryService {
     }
     const rows = orders.map((o) => {
       const cf = (o.customFields as any) || {};
-      return maskCustomerWechat(
+      const masked = maskCustomerWechat(
         {
           ...o,
           pendingTransferForMe: pendingTransferMap.get(o.id) || null,
@@ -671,6 +695,10 @@ export class OrderQueryService {
         },
         user,
       );
+      // 派单组客服只拿得到游戏 ID / YY / KOOK / 房间码；客户微信和来源不给。
+      return user.role === 'CS' && user.csGroup === 'DISPATCH'
+        ? maskCustomerForDispatchGroup(masked)
+        : masked;
     });
     const finalRows =
       user.role === 'COMPANION' && scope === 'served'
@@ -861,8 +889,8 @@ export class OrderQueryService {
       include: {
         customer: true,
         csUser: { select: { id: true, username: true, avatar: true, displayName: true, role: true } },
-        companion: { include: { user: { select: { username: true, avatar: true, displayName: true } } } },
-        coCompanion: { include: { user: { select: { username: true } } } },
+        companion: { include: { user: { select: { username: true, avatar: true, displayName: true } }, studio: { select: { id: true, name: true, type: true } } } },
+        coCompanion: { include: { user: { select: { username: true, displayName: true } }, studio: { select: { id: true, name: true, type: true } } } },
         // 转让留痕（老板 2026-10-03「400 订单转给王甲振，怎么没看到转让记录」）：
         // findAll 一直带着 transfers，详情这里却漏了 —— 从「订单详情」按 id 取回来的单
         // 看不到「谁什么时候转给谁」。补齐，口径与 findAll 完全一致。
@@ -885,6 +913,24 @@ export class OrderQueryService {
         if (!involved) throw new ForbiddenException('无权查看该订单');
       } else if ((user.role === 'CS' || user.role === 'ADMIN') && order.studioId !== user.studioId) {
         throw new ForbiddenException('无权查看该订单');
+      }
+      if (user.role === 'CS') {
+        const studio = await this.prisma.studio
+          .findUnique({ where: { id: user.studioId }, select: { type: true } })
+          .catch(() => null);
+        if (studio?.type === 'RENTAL') {
+          const profile = await this.prisma.csProfile
+            .findUnique({ where: { userId: user.id }, select: { csGroup: true } })
+            .catch(() => null);
+          const csGroup = profile?.csGroup;
+          if (csGroup !== 'LEAD' && csGroup !== 'DISPATCH' && csGroup !== 'BOTH') {
+            throw new ForbiddenException('账号还未分配客服组，请联系店长设置截流组或派单组');
+          }
+          if (csGroup === 'LEAD' && order.csUserId !== user.id) {
+            throw new ForbiddenException('截流组只能查看自己录入的客户订单');
+          }
+          if (csGroup === 'DISPATCH') return maskCustomerForDispatchGroup(maskCustomerWechat(order, user));
+        }
       }
     }
     return maskCustomerWechat(order, user);

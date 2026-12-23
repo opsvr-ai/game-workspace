@@ -175,9 +175,15 @@ export class MachineService {
       remoteReady: payload?.remoteReady === undefined ? !!before?.remoteReady : !!payload?.remoteReady,
       remoteAccount: clean(payload?.remoteAccount, 60) || before?.remoteAccount || '',
       remotePassword: clean(payload?.remotePassword, 120) || before?.remotePassword || '',
-      // 看门狗（SystemHelper）自己的构建号。客户端每 5 分钟报一次、看门狗每 1 分钟报一次，
-      // 台账里留着它，「这台机器的看门狗停在老版本」就不用人一台台去问。
-      watchdogBuild: clean(payload?.watchdogBuild, 40) || before?.watchdogBuild || '',
+      // 看门狗（SystemHelper）自己的构建号。客户端每 5 分钟报一次、看门狗每 1 分钟报一次。
+      // 客户端可能缓存旧值，不能让它把看门狗自己上报的新构建号盖回去：取两者较大的。
+      watchdogBuild: (() => {
+        const incoming = clean(payload?.watchdogBuild, 40);
+        const beforeBuild = String(before?.watchdogBuild || '');
+        return watchdogBuildNumber(incoming) >= watchdogBuildNumber(beforeBuild)
+          ? (incoming || beforeBuild)
+          : beforeBuild;
+      })(),
       // 看门狗是 SYSTEM 服务，它每分钟来报一次；这个时间戳决定「任务交给谁执行」。
       systemPollAt: payload?.systemPoller ? now.toISOString() : before?.systemPollAt || '',
       firstSeenAt: before?.firstSeenAt || now.toISOString(),

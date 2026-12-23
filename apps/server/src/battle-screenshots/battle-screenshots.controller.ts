@@ -130,6 +130,20 @@ export class BattleScreenshotsController {
     return { code: 200, message: '已提交，等待管理端审核', data };
   }
 
+  @Get('material-points')
+  @Roles(UserRole.COMPANION)
+  async materialPoints(@Req() req: any): Promise<ApiResponse<unknown>> {
+    const data = await this.service.materialPoints(req.user.companionId);
+    return { code: 200, message: 'ok', data };
+  }
+
+  @Post('exchange-quota')
+  @Roles(UserRole.COMPANION)
+  async exchangeQuota(@Req() req: any): Promise<ApiResponse<unknown>> {
+    const data = await this.service.exchangeQuota(req.user.companionId, req.user.studioId);
+    return { code: 200, message: '已兑换 1 个抢单名额', data };
+  }
+
   @Get('mine')
   @Roles(UserRole.COMPANION)
   async mine(@Req() req: any): Promise<ApiResponse<unknown>> {

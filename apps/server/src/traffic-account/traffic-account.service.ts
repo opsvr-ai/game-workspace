@@ -1,7 +1,20 @@
 import { Injectable, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { crossStudioIds } from '../common/cross-studio';
+
+/**
+ * 账号分类只有两级：一级=类型(accountRole)，二级=人设(accountStyle)。
+ * 店长/老板经常只填了人设，类型空着；这里按人设自动补一级，避免总览一大片「未分类」。
+ */
+function inferRoleFromStyle(style?: string | null): string | null {
+  const s = String(style || '').trim();
+  if (!s) return null;
+  if (/避坑|干货|测评|攻略|科普/.test(s)) return '避坑干货号';
+  if (/技术|上分|大神|CSO|硬核|教学|陪练/i.test(s)) return '技术上分号';
+  if (/甜妹|御姐|少萝|COS|真实照|纯欲|性感|清纯|清新|在校|女大|邻家|高冷|搞笑/i.test(s)) return '情绪娱乐号';
+  return null;
+}
 import { resolveConfigsRaw, saveConfigsByRole } from '../common/studio-config';
-import { actorOfStudio, scopeWhere } from '../common/scope';
 
 @Injectable()
 export class TrafficAccountService {
@@ -9,14 +22,24 @@ export class TrafficAccountService {
 
   async list(user: any, scope?: string) {
     const where: any = {};
+    // 数据默认按工作室隔离；只有明确带桥接 scope 的调用方才放开（目前引流账号不跨店共享）。
+    if (user.role !== 'OWNER') {
+      const crossIds = await crossStudioIds(this.prisma, user);
+      where.studioId = crossIds.length ? { in: crossIds } : user.studioId || null;
+    }
     if (scope === 'studio') {
-      // 发布订单等场景：显示本工作室全部引流账号（客服可替请假的同事看账号）
-      if (user.studioId) Object.assign(where, scopeWhere(actorOfStudio(user.studioId)));
-    } else if (user.role === 'COMPANION' || user.role === 'CS') {
+      // 发布订单 / 添加到工作微信等场景：显示本工作室全部引流账号（客服可替请假的同事看账号）。
+      // 客服如果被跨店划拨了账号，也要把「归自己的外店账号」一起带出来，否则下拉是空白的。
+      if (user.role === 'CS') {
+        delete where.studioId;
+        where.OR = [{ studioId: user.studioId }, { userId: user.id }];
+      }
+    } else if (user.role === 'CS') {
+      // 客服只看归自己的号；即使这个号被跨店转给线上客服，也要能在她的列表里出现
+      delete where.studioId;
       where.userId = user.id;
-    } else if (user.studioId) {
-      // 统一作用域：本店
-      Object.assign(where, scopeWhere(actorOfStudio(user.studioId)));
+    } else if (user.role === 'COMPANION') {
+      where.userId = user.id;
     }
     return this.prisma.trafficAccount.findMany({
       where,
@@ -66,7 +89,7 @@ export class TrafficAccountService {
         type: dto.type.trim(),
         code: dto.code?.trim() || null,
         trafficLevel: dto.trafficLevel?.trim() || null,
-        accountRole: dto.accountRole?.trim() || null,
+        accountRole: dto.accountRole?.trim() || inferRoleFromStyle(dto.accountStyle) || null,
         accountStyle: dto.accountStyle?.trim() || null,
         nickname: dto.nickname.trim(),
         accountId: dto.accountId?.trim() || null,
@@ -125,10 +148,11 @@ export class TrafficAccountService {
   }) {
     const acc = await this.prisma.trafficAccount.findUnique({ where: { id } });
     if (!acc) throw new NotFoundException('引流账号不存在');
-    // CS 只能改自己的；ADMIN/OWNER 可改工作室内的
+    const crossIds = await crossStudioIds(this.prisma, user);
+    // CS 只能改自己的；ADMIN/OWNER 可改本店（老板指定跨店的 hanlei1 还能改线上俱乐部）
     if (user.role === 'CS' || user.role === 'COMPANION') {
       if (acc.userId !== user.id) throw new ForbiddenException('只能操作自己的引流账号');
-    } else if (user.studioId && acc.studioId !== user.studioId) {
+    } else if (user.studioId && acc.studioId !== user.studioId && !crossIds.includes(acc.studioId)) {
       throw new ForbiddenException('无权操作其他工作室的账号');
     }
     const data: any = {};
@@ -145,14 +169,22 @@ export class TrafficAccountService {
       });
       if (!target) throw new NotFoundException('要转给的员工不存在');
       if (target.resignedAt) throw new ForbiddenException('该员工已离职，请选择在职员工');
-      if (target.studioId !== acc.studioId) throw new ForbiddenException('只能转给本工作室的员工');
+      if (target.studioId !== acc.studioId && !(crossIds.includes(target.studioId || '') && crossIds.includes(acc.studioId))) {
+        throw new ForbiddenException('只能转给本工作室的员工');
+      }
       data.userId = target.id;
     }
     if (dto.type !== undefined) data.type = dto.type.trim();
     if (dto.code !== undefined) data.code = dto.code?.trim() || null;
     if (dto.trafficLevel !== undefined) data.trafficLevel = dto.trafficLevel?.trim() || null;
     if (dto.accountRole !== undefined) data.accountRole = dto.accountRole?.trim() || null;
-    if (dto.accountStyle !== undefined) data.accountStyle = dto.accountStyle?.trim() || null;
+    if (dto.accountStyle !== undefined) {
+      data.accountStyle = dto.accountStyle?.trim() || null;
+      // 只改人设、类型空着时自动补一级；已有明确类型不覆盖。
+      if (dto.accountRole === undefined && !acc.accountRole) {
+        data.accountRole = inferRoleFromStyle(dto.accountStyle) || null;
+      }
+    }
     if (dto.nickname !== undefined) data.nickname = dto.nickname.trim();
     if (dto.accountId !== undefined) data.accountId = dto.accountId?.trim() || null;
     if (dto.wifi !== undefined) data.wifi = dto.wifi?.trim() || null;
@@ -195,9 +227,10 @@ export class TrafficAccountService {
   private async assertAccountAccess(user: any, accountId: string) {
     const acc = await this.prisma.trafficAccount.findUnique({ where: { id: accountId } });
     if (!acc) throw new NotFoundException('引流账号不存在');
+    const crossIds = await crossStudioIds(this.prisma, user);
     if (user.role === 'CS' || user.role === 'COMPANION') {
       if (acc.userId !== user.id) throw new ForbiddenException('只能操作自己的引流账号');
-    } else if (user.studioId && acc.studioId !== user.studioId) {
+    } else if (user.studioId && acc.studioId !== user.studioId && !crossIds.includes(acc.studioId)) {
       throw new ForbiddenException('无权操作其他工作室的账号');
     }
     return acc;

@@ -39,7 +39,7 @@ export const DETAIL_HEADER = [
   '单量',
   '应收(元)',
   '应返还(元)',
-  '工作室净得(元)',
+  '工作室应收(元)',
   '钱在哪里',
   '已记流入(元)',
   '已记流出(元)',
@@ -92,7 +92,7 @@ export function buildEscalatedPoolCsv(
   );
   lines.push(
     [
-      csvCell('工作室净得合计(元)'),
+      csvCell('工作室应收合计(元)'),
       csvCell(yuan2(t.studioNetYuan)),
       csvCell(`已记流入 ${yuan2(t.moneyInYuan)}`),
       csvCell(`已记流出 ${yuan2(t.moneyOutYuan)}`),

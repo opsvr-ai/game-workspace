@@ -10,7 +10,7 @@ import { actorOfStudio, scopeWhere } from '../common/scope';
  * 老板原话：「能不能把店长 / 老板 / 客服需要处理的集合起来，要不然到处都是，
  * 每天上班先点开待处理看一下」。
  *
- * 以前这些待办散在七八个页面里：成交核对、补单审核、报账、支取、战绩图、工作微信、
+ * 以前这些待办散在七八个页面里：成交核对、补单审核、业绩、支取、战绩图、工作微信、
  * 实名审核、删除客户、桥接申请、客服该跟进的客户…… 每个都靠自己那一页的红点提醒，
  * 谁也不知道今天到底欠多少事。这里把它们**按角色**汇总成一份清单 ——
  * 一行一条 + 「去处理」跳转，数量给侧边栏「待处理」用。
@@ -370,7 +370,7 @@ export class TodosService {
       const reportWithdraws = (expenseReports as any[]).filter((r) => r.type === 'WITHDRAW');
       push({
         key: 'expense_report',
-        label: '陪玩报账待审',
+        label: '陪玩业绩待审',
         hint: '陪玩提交的支出 / 报销单，去「陪玩审核 + 支取」通过或驳回',
         count: expenses.length,
         href: expenseHref,

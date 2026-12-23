@@ -1,3 +1,4 @@
+import AutoFilterTable from '../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002
 /**
  * 客户看板（老板 2026-10-03）。
@@ -512,7 +513,7 @@ const CustomerBoardPage: React.FC = () => {
   ];
 
   const tableFor = (list: BoardRow[]) => (
-    <Table
+    <AutoFilterTable
       scroll={{ x: 1014 }}
       rowKey="customerId"
       size="small"
@@ -834,3 +835,4 @@ const CustomerBoardPage: React.FC = () => {
 };
 
 export default CustomerBoardPage;
+

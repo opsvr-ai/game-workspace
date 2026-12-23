@@ -6,7 +6,7 @@ export interface BattleScreenshot {
   customerId?: string | null;
   images: string[];
   imageStatuses?: string[] | null;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'PARTIAL';
   note?: string | null;
   createdAt: string;
   reviewedAt?: string | null;
@@ -28,6 +28,8 @@ export const battleScreenshotsApi = {
   list: (status?: string) => http.get('/battle-screenshots', { params: { status } }),
   review: (id: string, action: 'approve' | 'reject', note?: string) =>
     http.post(`/battle-screenshots/${id}/review`, { action, note }),
+  materialPoints: () => http.get('/battle-screenshots/material-points'),
+  exchangeQuota: () => http.post('/battle-screenshots/exchange-quota'),
   reviewImage: (id: string, index: number, action: 'approve' | 'reject', note?: string) =>
     http.post(`/battle-screenshots/${id}/images/${index}/review`, { action, note }),
   downloadUrl: (id: string) => `/api/battle-screenshots/${id}/download`,

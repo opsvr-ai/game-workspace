@@ -1,10 +1,11 @@
 // craftsman-ignore: TS001,TS002
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Input, Space, Modal, InputNumber, Select, Typography, Popconfirm, Upload, Popover } from 'antd';
+import { Button, Card, Input, Space, Modal, InputNumber, Select, Typography, Popconfirm, Upload, Popover, Radio, Tag, Image } from 'antd';
 import { message } from '../utils/feedback';
 import { ordersApi } from '../api/orders';
 import http from '../api/client';
 import { companionsApi } from '../api/companions';
+import { trafficAccountApi } from '../api/trafficAccount';
 import { useAuthStore } from '../stores/authStore';
 import { extractErrorMessage } from '../utils/error-handler';
 import OrderTable, { noteSub, NOTE_SEP } from './OrderTable';
@@ -67,6 +68,9 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
   const [outAmount, setOutAmount] = useState<number>(0);
   const [outTargetId, setOutTargetId] = useState<string | undefined>();
   const [flowSaving, setFlowSaving] = useState(false);
+  const [flowWechatId, setFlowWechatId] = useState<string | undefined>();
+  const [flowSettlement, setFlowSettlement] = useState<'PENDING' | 'SETTLED'>('PENDING');
+  const [flowSettledAmount, setFlowSettledAmount] = useState<number>(0);
   const [takenTarget, setTakenTarget] = useState<any>(null);
   const [takenCompanionId, setTakenCompanionId] = useState<string | undefined>();
   const [takenOrderCode, setTakenOrderCode] = useState('');
@@ -74,6 +78,15 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
   const [editTarget, setEditTarget] = useState<any>(null);
   const [editValues, setEditValues] = useState<Record<string, string>>({});
   const [editSaving, setEditSaving] = useState(false);
+  const [editUploading, setEditUploading] = useState(false);
+  const [editTrafficAccounts, setEditTrafficAccounts] = useState<any[]>([]);
+  // 线上俱乐部客服：派出去之后跟进「接单人 / 备注 / 返给接单人多少钱 / 返还没有」
+  const [takerTarget, setTakerTarget] = useState<any>(null);
+  const [takerName, setTakerName] = useState('');
+  const [takerNote, setTakerNote] = useState('');
+  const [takerAmount, setTakerAmount] = useState<number>(0);
+  const [takerPaid, setTakerPaid] = useState(false);
+  const [takerSaving, setTakerSaving] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -164,6 +177,21 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
     () => filtered.filter((r) => dueFollowUpAtOf(r, now) !== null),
     [filtered, now],
   );
+
+  // 工作微信客户总数 / 今日新增：同一个客户重复出现只算一个，避免派单后的新订单把数量灌大
+  const ledgerStats = useMemo(() => {
+    const byCustomer = new Map<string, any>();
+    for (const r of items) {
+      const key = r.customerId || r.customerWechat || r.customerAccountId || r.id;
+      if (!byCustomer.has(key)) byCustomer.set(key, r);
+    }
+    const today = new Date(now).toDateString();
+    let todayAdded = 0;
+    for (const r of byCustomer.values()) {
+      if (r.createdAt && new Date(r.createdAt).toDateString() === today) todayAdded += 1;
+    }
+    return { todayAdded, total: byCustomer.size };
+  }, [items, now]);
 
   /**
    * 添加情况：待添加 / 添加成功 / 添加失败 / 已派单（跟客服有关的那几步，没有「无人接单」）。
@@ -339,6 +367,8 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
     const cf = r.customFields || {};
     setEditValues({
       customerWechat: String(cf.customerWechat || r.customer?.wechatId || ''),
+      customerWechatRemark: String(cf.customerWechatRemark || ''),
+      customerWechatQr: String(cf.customerWechatQr || ''),
       customerNickname: String(cf.customerNickname || ''),
       customerAccountId: String(cf.customerAccountId || ''),
       customerSource: String(cf.customerSource || ''),
@@ -351,6 +381,27 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
       csWorkWechatName: String(cf.csWorkWechatName || cf.workWechatName || ((r.customer || {}).followUps || [])[0]?.workWechatName || ''),
     });
     setEditTarget(r);
+    void trafficAccountApi.list().then((res: any) => {
+      const list = res?.data?.data ?? res?.data ?? [];
+      setEditTrafficAccounts(Array.isArray(list) ? list : []);
+    }).catch(() => {});
+  };
+
+  const uploadEditQr = async (file: File) => {
+    setEditUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await http.post('/upload/screenshot', fd);
+      const url = res.data?.data?.url || res.data?.url || '';
+      setEditValues((prev) => ({ ...prev, customerWechatQr: url }));
+      message.success('二维码已上传');
+    } catch {
+      message.error('上传失败');
+    } finally {
+      setEditUploading(false);
+    }
+    return false;
   };
 
   const submitEdit = async () => {
@@ -365,6 +416,39 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
       message.error(extractErrorMessage(e, '保存失败'));
     } finally {
       setEditSaving(false);
+    }
+  };
+
+  const openTaker = (r: any) => {
+    const cf = r.customFields || {};
+    setTakerTarget(r);
+    setTakerName(String(cf.externalTakerName || ''));
+    setTakerNote(String(cf.csFollowNote || ''));
+    setTakerAmount(Number(r.companionFeeAmount || 0));
+    setTakerPaid(r.companionFeeStatus === 'PAID');
+  };
+
+  const submitTaker = async () => {
+    if (!takerTarget) return;
+    setTakerSaving(true);
+    try {
+      await Promise.all([
+        ordersApi.updateOrder(takerTarget.id, {
+          externalTakerName: takerName.trim(),
+          csFollowNote: takerNote.trim(),
+        }),
+        ordersApi.updatePayment(takerTarget.id, {
+          companionFeeAmount: Number(takerAmount) || 0,
+          companionFeeStatus: takerPaid ? 'PAID' : 'PENDING',
+        }),
+      ]);
+      message.success('派单追踪已保存');
+      setTakerTarget(null);
+      load();
+    } catch (e: any) {
+      message.error(extractErrorMessage(e, '保存失败'));
+    } finally {
+      setTakerSaving(false);
     }
   };
   // 一行里先说**钱**（转入 / 转出 / 收款去向），再说单子去向和人；这一格窄，
@@ -430,6 +514,12 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
     setOutAmount(0);
     // 默认转给该订单的接单陪玩
     setOutTargetId(r.companionId || r.companion?.id || undefined);
+    // 默认钱走该订单客服绑定的工作微信
+    const csName = r.customFields?.csWorkWechatName || r.csWorkWechatName || '';
+    const w = balances.find((b: any) => b.wechatId === csName);
+    setFlowWechatId(w?.id);
+    setFlowSettlement('PENDING');
+    setFlowSettledAmount(0);
   };
 
   const addFlow = async () => {
@@ -442,6 +532,8 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
           direction: 'IN',
           amount: inAmount,
           counterpart: '客户',
+          counterpartType: 'CUSTOMER',
+          workWechatId: flowWechatId,
           note: '客户转入',
         }),
       );
@@ -461,6 +553,10 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
           amount: outAmount,
           counterpart: targetName,
           counterpartId: targetRefId,
+          counterpartType: 'COMPANION',
+          workWechatId: flowWechatId,
+          settlementStatus: flowSettlement,
+          settledAmount: flowSettlement === 'SETTLED' ? (flowSettledAmount || outAmount) : undefined,
           note: '客服转出',
         }),
       );
@@ -605,6 +701,11 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
         记跟进
       </Button>,
     );
+    buttons.push(
+      <Button key="taker" size="small" onClick={() => openTaker(r)}>
+        派单追踪
+      </Button>,
+    );
     if (r._converted) {
       buttons.push(
         <Button key="flow" size="small" onClick={() => openFlow(r)}>
@@ -648,11 +749,30 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
       width: LEDGER_FIELD_WIDTH.workWechat,
       render: (_: unknown, r: any) => {
         const wx = workWechatOf(r);
+        const wechat = workWechats.find((w: any) => w.wechatId === wx);
+        // 工作微信分两种：陪玩的号显示陪玩名字；客服的号显示后台设置的微信备注名。
+        const label =
+          wechat?.type === 'COMPANION'
+            ? wechat?.companion?.user?.displayName ||
+              wechat?.companion?.user?.username ||
+              wechat?.nickname ||
+              wx
+            : wechat?.nickname || wx;
         return (
-          <div style={CELL_ONE_LINE} title={wx}>
-            {wx || <span style={{ color: TEXT.tertiary }}>-</span>}
+          <div style={CELL_ONE_LINE} title={wechat?.nickname ? `${wechat.nickname}（${wx}）` : wx}>
+            {label || <span style={{ color: TEXT.tertiary }}>-</span>}
           </div>
         );
+      },
+    },
+    {
+      title: '派单客服',
+      key: 'dispatcher',
+      width: 150,
+      render: (_: unknown, r: any) => {
+        const name = r.claimedCsUser?.displayName || r.claimedCsUser?.username;
+        if (!name) return <span style={{ color: TEXT.tertiary }}>待派单组接</span>;
+        return <div style={CELL_ONE_LINE} title={`派单组客服：${name}`}>{name}</div>;
       },
     },
     {
@@ -705,6 +825,35 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
         );
       },
     },
+    {
+      title: '派单追踪',
+      key: 'takerFollow',
+      width: 230,
+      render: (_: unknown, r: any) => {
+        const cf = r.customFields || {};
+        const taker = String(cf.externalTakerName || '').trim();
+        const note = String(cf.csFollowNote || '').trim();
+        const amount = Number(r.companionFeeAmount || 0);
+        const paid = r.companionFeeStatus === 'PAID';
+        if (!taker && !note && !amount) return <span style={{ color: TEXT.tertiary }}>-</span>;
+        return (
+          <div
+            style={{ lineHeight: 1.45, ...CELL_ONE_LINE }}
+            title={[taker, note, amount ? `返还 ¥${amount.toFixed(1)}` : '', paid ? '已返还' : '未返还'].filter(Boolean).join(' · ')}
+          >
+            <div>
+              <Text strong>{taker || '未填接单人'}</Text>
+              {amount > 0 && (
+                <Tag color={paid ? 'green' : 'orange'} style={{ marginLeft: 6, marginInlineEnd: 0 }}>
+                  {paid ? '已返' : '未返'} ¥{amount.toFixed(1)}
+                </Tag>
+              )}
+            </div>
+            {note && <div style={{ fontSize: 11, color: TEXT.tertiary }}>{note}</div>}
+          </div>
+        );
+      },
+    },
   ];
 
   return (
@@ -730,6 +879,42 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
           </div>
           <div style={{ fontSize: DATA_SUB_FONT_SIZE, color: TEXT.tertiary }}>
             客户先加到客服工作微信上、慢慢聊；谈得差不多了点「直接派单」发给陪玩。已经派出去的在下面，看「收款情况」记业绩。
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'baseline',
+                gap: 4,
+                padding: '3px 10px',
+                borderRadius: 999,
+                background: SEMANTIC.successSoft,
+                border: `1px solid ${SEMANTIC.successBorder}`,
+                color: SEMANTIC.successDeep,
+                fontSize: 12,
+              }}
+            >
+              今日新增微信客户
+              <b style={{ fontSize: 15, color: SEMANTIC.successDeep }}>{ledgerStats.todayAdded}</b>
+              个
+            </span>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'baseline',
+                gap: 4,
+                padding: '3px 10px',
+                borderRadius: 999,
+                background: '#f5f6fa',
+                border: `1px solid ${BORDER.base}`,
+                color: TEXT.secondary,
+                fontSize: 12,
+              }}
+            >
+              总
+              <b style={{ fontSize: 15, color: TEXT.heading }}>{ledgerStats.total}</b>
+              个
+            </span>
           </div>
         </div>
         <Space size={8}>
@@ -820,10 +1005,14 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
       <OrderTable
         orders={filtered}
         hideStudio
+        hideCustomerContact
+        hideDispatchType
         loading={loading}
         extraColumns={extraColumns}
         actionsWidth={118}
         renderActions={renderActions}
+        onRowClick={openEdit}
+        resetPaginationKey={search}
         // 到点该跟进的那一行整行淡红底（老板 2026-09-29：「红字置顶」）
         rowStyle={(r: any) => (dueFollowUpAtOf(r, now) !== null ? { background: SEMANTIC.dangerSoft } : undefined)}
         emptyText={items.length === 0 ? '还没有工作微信客户：派单工作台点「添加到工作微信」开始登记。' : `没有匹配「${search}」的客户。`}
@@ -899,48 +1088,110 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
         confirmLoading={editSaving}
         okText="保存"
         cancelText="取消"
-        width={620}
+        width={820}
       >
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 12 }}>
-          {[
-            ['customerWechat', '客户微信'],
-            ['customerNickname', '客户昵称'],
-            ['customerAccountId', '客户账号ID'],
-            ['customerSource', '来源平台'],
-            ['customerSourceAccount', '来源账号'],
-            ['customerYy', 'YY号'],
-            ['customerPlatformAccount', 'KOOK号'],
-            ['customerRoomCode', '房间码'],
-            ['customerGameId', '游戏ID'],
-          ].map(([key, label]) => (
-            <div key={key}>
-              <div style={{ fontSize: 12, color: TEXT.secondary, marginBottom: 4 }}>{label}</div>
-              <Input
-                value={editValues[key] || ''}
-                placeholder={label}
-                onChange={(e) => setEditValues((prev) => ({ ...prev, [key]: e.target.value }))}
+        <div style={{ marginTop: 8 }}>
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 14, color: '#1f2937', marginBottom: 8 }}>来源 / 引流账号 <span style={{ color: '#ff4d4f' }}>*</span></div>
+            <Input.Group compact>
+              <Select
+                style={{ width: '30%' }}
+                placeholder="来源"
+                value={editValues.customerSource || undefined}
+                onChange={(v) => setEditValues((prev) => ({ ...prev, customerSource: String(v || '') }))}
+                options={['小红书', '抖音', '快手', '咸鱼', 'B站', '视频号', '转介绍', '其他'].map((v) => ({ value: v, label: v }))}
               />
-            </div>
-          ))}
+              <Select
+                style={{ width: '70%' }}
+                placeholder="引流账号"
+                showSearch
+                allowClear
+                optionFilterProp="label"
+                value={editValues.customerSourceAccount || undefined}
+                options={editTrafficAccounts.map((a: any) => ({
+                  value: a.nickname,
+                  label: `${a.type} - ${a.nickname}（${a.user?.displayName || a.user?.username || '未知'}）${a.status === 'INACTIVE' ? ' · 已弃用' : ''}`,
+                }))}
+                onChange={(v) => {
+                  const acc = editTrafficAccounts.find((a: any) => a.nickname === v);
+                  setEditValues((prev) => ({
+                    ...prev,
+                    customerSourceAccount: String(v || ''),
+                    ...(acc?.type ? { customerSource: acc.type } : {}),
+                  }));
+                }}
+              />
+            </Input.Group>
+          </div>
+
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 14, color: '#1f2937', marginBottom: 8 }}>客户昵称</div>
+            <Input
+              value={editValues.customerNickname || ''}
+              placeholder="客户昵称（小红书昵称/抖音昵称等）"
+              onChange={(e) => setEditValues((prev) => ({ ...prev, customerNickname: e.target.value }))}
+            />
+          </div>
+
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 14, color: '#1f2937', marginBottom: 8 }}>客户账号ID</div>
+            <Input
+              value={editValues.customerAccountId || ''}
+              placeholder="客户自己的小红书ID/抖音号/快手号（具体是哪个客户）"
+              onChange={(e) => setEditValues((prev) => ({ ...prev, customerAccountId: e.target.value }))}
+            />
+          </div>
+
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 14, color: '#1f2937', marginBottom: 8 }}>客户联系方式</div>
+            <Input.Group compact>
+              <Input style={{ width: '16.66%' }} placeholder="微信 / 手机号" value={editValues.customerWechat || ''} onChange={(e) => setEditValues((prev) => ({ ...prev, customerWechat: e.target.value }))} />
+              <Input style={{ width: '16.66%' }} placeholder="微信ID备注" value={editValues.customerWechatRemark || ''} onChange={(e) => setEditValues((prev) => ({ ...prev, customerWechatRemark: e.target.value }))} />
+              <Input style={{ width: '16.66%' }} placeholder="YY号" value={editValues.customerYy || ''} onChange={(e) => setEditValues((prev) => ({ ...prev, customerYy: e.target.value }))} />
+              <Input style={{ width: '16.66%' }} placeholder="KOOK号" value={editValues.customerPlatformAccount || ''} onChange={(e) => setEditValues((prev) => ({ ...prev, customerPlatformAccount: e.target.value }))} />
+              <Input style={{ width: '16.66%' }} placeholder="房间码" value={editValues.customerRoomCode || ''} onChange={(e) => setEditValues((prev) => ({ ...prev, customerRoomCode: e.target.value }))} />
+              <Input style={{ width: '16.66%' }} placeholder="游戏ID" value={editValues.customerGameId || ''} onChange={(e) => setEditValues((prev) => ({ ...prev, customerGameId: e.target.value }))} />
+            </Input.Group>
+          </div>
+
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 14, color: '#1f2937', marginBottom: 8 }}>客户微信二维码</div>
+            <PasteImageBox onFile={uploadEditQr}>
+              <Upload beforeUpload={uploadEditQr} maxCount={1} accept="image/*">
+                <Button loading={editUploading}>{editValues.customerWechatQr ? '重新上传二维码' : '上传客户微信二维码'}</Button>
+              </Upload>
+            </PasteImageBox>
+            {editValues.customerWechatQr ? (
+              <div style={{ marginTop: 8 }}>
+                <Image
+                  src={editValues.customerWechatQr}
+                  width={140}
+                  style={{ objectFit: 'contain', border: '1px solid #f0f0f0', borderRadius: 6, background: '#fff' }}
+                />
+              </div>
+            ) : null}
+          </div>
+
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 14, color: '#1f2937', marginBottom: 8 }}>客服工作微信</div>
+            <Select
+              showSearch
+              allowClear
+              optionFilterProp="label"
+              placeholder="客服选错了工作微信，店长在这里改"
+              value={editValues.workWechatName || undefined}
+              options={workWechats
+                .filter((w: any) => w.type === 'STUDIO')
+                .map((w: any) => ({ value: w.wechatId, label: `${w.wechatId}${w.nickname ? `（${w.nickname}）` : ''}` }))}
+              onChange={(v) => setEditValues((prev) => ({ ...prev, workWechatName: String(v || ''), csWorkWechatName: String(v || '') }))}
+              style={{ width: '100%' }}
+            />
+          </div>
+
+          <Text type="secondary" style={{ display: 'block', marginTop: 10, fontSize: 12 }}>
+            保存会同步更新这张订单的客户资料和客户微信，不会新增订单。
+          </Text>
         </div>
-        <div style={{ marginTop: 12 }}>
-          <Text strong style={{ display: 'block', marginBottom: 6 }}>客服工作微信</Text>
-          <Select
-            showSearch
-            allowClear
-            optionFilterProp="label"
-            placeholder="客服选错了工作微信，店长在这里改"
-            value={editValues.workWechatName || undefined}
-            options={workWechats
-              .filter((w: any) => w.type === 'STUDIO')
-              .map((w: any) => ({ value: w.wechatId, label: `${w.wechatId}${w.nickname ? `（${w.nickname}）` : ''}` }))}
-            onChange={(v) => setEditValues((prev) => ({ ...prev, workWechatName: String(v || ''), csWorkWechatName: String(v || '') }))}
-            style={{ width: '100%' }}
-          />
-        </div>
-        <Text type="secondary" style={{ display: 'block', marginTop: 10, fontSize: 12 }}>
-          保存会同步更新这张订单的客户资料和客户微信，不会新增订单。
-        </Text>
       </Modal>
 
       <Modal
@@ -985,6 +1236,21 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
             })()
           )}
           <div style={{ marginBottom: 16 }}>
+            <Text strong>钱走的客服工作微信</Text>
+            <Select
+              showSearch
+              optionFilterProp="label"
+              placeholder="选择客服工作微信"
+              value={flowWechatId}
+              onChange={setFlowWechatId}
+              style={{ width: '100%', marginTop: 6 }}
+              options={balances.map((b: any) => ({
+                value: b.id,
+                label: `${b.wechatId}（余额 ¥${Number(b.balance || 0).toFixed(2)}）`,
+              }))}
+            />
+          </div>
+          <div style={{ marginBottom: 16 }}>
             <Text strong>① 客户转入</Text>
             <InputNumber
               value={inAmount}
@@ -1023,6 +1289,23 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
                 );
               })}
             </Select>
+            <div style={{ marginTop: 8 }}>
+              <Text strong>跟对方结算：</Text>
+              <Radio.Group size="small" value={flowSettlement} onChange={(e) => setFlowSettlement(e.target.value)}>
+                <Radio.Button value="PENDING">未结算</Radio.Button>
+                <Radio.Button value="SETTLED">已结算</Radio.Button>
+              </Radio.Group>
+              {flowSettlement === 'SETTLED' && (
+                <InputNumber
+                  value={flowSettledAmount}
+                  onChange={(v) => setFlowSettledAmount(v || 0)}
+                  min={0}
+                  prefix="¥"
+                  placeholder="实际结算金额"
+                  style={{ width: '100%', marginTop: 6 }}
+                />
+              )}
+            </div>
           </div>
         </div>
       </Modal>
@@ -1096,6 +1379,63 @@ const CsConvertedPanel: React.FC<Props> = ({ refreshSignal, onDispatch }) => {
             placeholder="自己写清楚为什么添加失败（管理端会看，乱写会被驳回）"
             style={{ marginTop: 8 }}
           />
+        </div>
+      </Modal>
+      <Modal
+        title="派单追踪"
+        open={!!takerTarget}
+        onOk={submitTaker}
+        onCancel={() => setTakerTarget(null)}
+        confirmLoading={takerSaving}
+        okText="保存"
+        cancelText="取消"
+        width={480}
+      >
+        <div style={{ display: 'grid', gap: 12, marginTop: 12 }}>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            记录这单派给了哪个接单人，以及要返给接单人多少钱、返还没有。
+          </Text>
+          <div>
+            <div style={{ marginBottom: 6 }}>派给谁了</div>
+            <Input
+              value={takerName}
+              onChange={(e) => setTakerName(e.target.value)}
+              placeholder="输入接单的陪玩 / 外部线上俱乐部的人名"
+            />
+          </div>
+          <div>
+            <div style={{ marginBottom: 6 }}>跟进备注</div>
+            <Input.TextArea
+              rows={3}
+              value={takerNote}
+              onChange={(e) => setTakerNote(e.target.value)}
+              placeholder="例如：已派给 XX，客户打完再返；或中途换人、退款等说明"
+            />
+          </div>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end' }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ marginBottom: 6 }}>返还多少金额</div>
+              <InputNumber
+                value={takerAmount}
+                onChange={(v) => setTakerAmount(Number(v) || 0)}
+                min={0}
+                prefix="¥"
+                style={{ width: '100%' }}
+              />
+            </div>
+            <div>
+              <div style={{ marginBottom: 6 }}>是否返还</div>
+              <Select
+                value={takerPaid ? 'PAID' : 'PENDING'}
+                onChange={(v) => setTakerPaid(v === 'PAID')}
+                style={{ width: 120 }}
+                options={[
+                  { value: 'PENDING', label: '未返还' },
+                  { value: 'PAID', label: '已返还' },
+                ]}
+              />
+            </div>
+          </div>
         </div>
       </Modal>
     </Card>

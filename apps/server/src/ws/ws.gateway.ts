@@ -150,7 +150,13 @@ export class WsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   async handleDisconnect(client: Socket): Promise<void> {
-    return this.connection.handleDisconnect(client);
+    // 断线回调里任何异常都不能冒出去：Node 24 会把未处理的 Promise rejection 当成致命错误，
+    // 一个 socket 断开时 runtime 恰好没挂好，就会把整个服务打崩（2026-10-30 线上实际发生）。
+    try {
+      await this.connection.handleDisconnect(client);
+    } catch (err) {
+      logger.warn('WebSocket disconnect handler failed', { error: (err as Error).message });
+    }
   }
 
   // ── inbound（@SubscribeMessage 入口，业务在对应 service）───────────

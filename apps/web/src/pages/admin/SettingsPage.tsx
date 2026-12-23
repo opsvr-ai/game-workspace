@@ -13,6 +13,7 @@ import DispatchCommissionSettings from '../settings/DispatchCommissionSettings';
 import GameBreakEvenSettings from '../settings/GameBreakEvenSettings';
 import DispatchTimingSettings from '../settings/DispatchTimingSettings';
 import ServiceKillSettings from '../settings/ServiceKillSettings';
+import CleanupSettings from '../settings/CleanupSettings';
 import VoiceSettings from '../settings/VoiceSettings';
 import ExcellenceSettings from '../settings/ExcellenceSettings';
 import AiSettings from '../settings/AiSettings';
@@ -127,6 +128,13 @@ const GROUPS: SettingGroup[] = [
         hint: '提醒后杀进程、黑名单缓冲',
         keywords: '弹窗 提醒 杀进程 黑名单 缓冲 结束服务 掉游戏',
         render: () => <ServiceKillSettings />,
+      },
+      {
+        key: 'cleanup',
+        label: '电脑清理',
+        hint: '扫描并隔离已卸载软件残留',
+        keywords: '清理 残留 已卸载 文件夹 磁盘 空间 隔离',
+        render: () => <CleanupSettings />,
       },
       {
         key: 'voice',

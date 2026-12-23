@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Card, Col, Empty, Input, Row, Select, Space, Statistic, Table, Tag, Typography, Progress } from 'antd';
@@ -462,8 +463,8 @@ const TrafficAccountOverviewPage: React.FC = () => {
       <Card size="small" style={{ marginBottom: 12 }}>
         <Space wrap>
           <Input allowClear prefix={<SearchOutlined />} placeholder="搜昵称 / 编号 / 城市 / 风险" value={search} onChange={(e) => setSearch(e.target.value)} style={{ width: 260 }} />
-          <Select allowClear placeholder="人设" value={role} onChange={setRole} options={roleOptions.map((v) => ({ value: v, label: v }))} style={{ width: 160 }} />
-          <Select allowClear placeholder="账号风格" value={style} onChange={setStyle} options={styleOptions.map((v) => ({ value: v, label: v }))} style={{ width: 150 }} />
+          <Select allowClear placeholder="类型" value={role} onChange={setRole} options={roleOptions.map((v) => ({ value: v, label: v }))} style={{ width: 160 }} />
+          <Select allowClear placeholder="人设" value={style} onChange={setStyle} options={styleOptions.map((v) => ({ value: v, label: v }))} style={{ width: 150 }} />
           <Select allowClear placeholder="风险/封禁" value={risk} onChange={setRisk} options={[{ value: '风险', label: '有风险' }, { value: '封禁', label: '已封禁' }, { value: '有风险记录', label: '有风险记录' }]} style={{ width: 150 }} />
           <Select allowClear showSearch placeholder="风险原因" value={riskReason} onChange={setRiskReason} options={riskReasonOptions.map((v) => ({ value: v, label: v }))} style={{ width: 180 }} />
           <Select allowClear placeholder="平台" value={platform} onChange={setPlatform} options={platformOptions.map((v) => ({ value: v, label: v }))} style={{ width: 130 }} />
@@ -494,7 +495,7 @@ const TrafficAccountOverviewPage: React.FC = () => {
           </Card>
         </Col>
         <Col span={9}>
-          <Card size="small" title="大类 → 细分风格（一眼看几个甜妹 / 御姐 / 少御）">
+          <Card size="small" title="类型 → 人设（一眼看几个甜妹 / 御姐 / 少御）">
             {styleGroups.length ? styleGroups.map((group) => (
               <div key={group.type} style={{ marginBottom: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
@@ -542,7 +543,7 @@ const TrafficAccountOverviewPage: React.FC = () => {
 
       <Card
         size="small"
-        title="账号树状图（平台 → 关键词 → 风格 → 编号）"
+        title="账号树状图（平台 → 关键词 → 人设 → 编号）"
         style={{ marginBottom: 12 }}
         extra={
           <Space size={4}>
@@ -636,7 +637,7 @@ const TrafficAccountOverviewPage: React.FC = () => {
         </Col>
         <Col span={8}>
           <Card size="small" title="账号明细">
-            <Table
+            <AutoFilterTable
               rowKey="id"
               size="small"
               loading={loading}
@@ -644,8 +645,8 @@ const TrafficAccountOverviewPage: React.FC = () => {
               pagination={{ pageSize: 8 }}
               columns={[
                 { title: '账号', key: 'name', render: (_: unknown, r) => <Space direction="vertical" size={0}><Text strong>{r.nickname}</Text><Text type="secondary" style={{ fontSize: 11 }}>{r.code || r.accountId || '-'}</Text></Space> },
-                { title: '人设', key: 'role', width: 110, render: (_: unknown, r) => roleOf(r) },
-                { title: '风格', key: 'style', width: 90, render: (_: unknown, r) => { const s = styleOf(r); const m = styleMeta(s); return <Tag color={m.color}>{m.emoji} {s}</Tag>; } },
+                { title: '类型', key: 'role', width: 110, render: (_: unknown, r) => roleOf(r) },
+                { title: '人设', key: 'style', width: 90, render: (_: unknown, r) => { const s = styleOf(r); const m = styleMeta(s); return <Tag color={m.color}>{m.emoji} {s}</Tag>; } },
                 { title: '城市', key: 'city', width: 100, render: (_: unknown, r) => cityOf(r) },
                 { title: '风险', key: 'risk', width: 100, render: (_: unknown, r) => r.riskPopped === '是' ? <Tag color="orange">有风险</Tag> : '-' },
                 { title: '状态', dataIndex: 'status', width: 80, render: (v: string) => <Tag color={v === 'ACTIVE' ? 'green' : 'default'}>{v === 'ACTIVE' ? '正常' : '弃用'}</Tag> },
@@ -659,3 +660,5 @@ const TrafficAccountOverviewPage: React.FC = () => {
 };
 
 export default TrafficAccountOverviewPage;
+
+

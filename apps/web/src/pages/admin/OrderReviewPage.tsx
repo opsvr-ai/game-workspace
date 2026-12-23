@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -455,7 +456,7 @@ const OrderReviewPage: React.FC = () => {
         onTabChange={(k) => setTab(k as any)}
         styles={{ body: { padding: 0 } }}
       >
-        <Table
+        <AutoFilterTable
           size="small"
           rowKey="id"
           loading={loading}
@@ -630,3 +631,4 @@ const OrderReviewPage: React.FC = () => {
 };
 
 export default OrderReviewPage;
+

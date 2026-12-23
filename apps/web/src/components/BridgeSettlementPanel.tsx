@@ -1,3 +1,4 @@
+import AutoFilterTable from './AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -244,7 +245,7 @@ const BridgeSettlementPanel: React.FC = () => {
 
       {peers.length > 0 && (
         <Card size="small" title="按工作室分开算（一家店一笔账）" style={{ marginBottom: 16 }}>
-          <Table
+          <AutoFilterTable
             rowKey="peerStudioId"
             size="small"
             pagination={false}
@@ -255,7 +256,7 @@ const BridgeSettlementPanel: React.FC = () => {
       )}
 
       <Card size="small" title={`${month.format('YYYY-MM')} 桥接往来明细（${rows.length} 单）`}>
-        <Table
+        <AutoFilterTable
           rowKey={(r: BridgeSettlementRow) => `${r.orderId}-${r.companionId}`}
           size="small"
           loading={loading}
@@ -277,3 +278,4 @@ const BridgeSettlementPanel: React.FC = () => {
 };
 
 export default BridgeSettlementPanel;
+

@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 import React, { useState, useEffect, useCallback, createElement } from 'react';
 import { Table, Button, Tag, Typography, Tabs, Select, Space, Card, Popconfirm, Switch, Modal } from 'antd';
 import { message } from '../../utils/feedback';
@@ -342,7 +343,7 @@ const BlacklistPage: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
             }))}
           />
         </Space>
-        <Table
+        <AutoFilterTable
           size="small"
           rowKey="id"
           dataSource={statusEntries}
@@ -489,7 +490,7 @@ const BlacklistPage: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
           </Space>
         </div>
 
-        <Table
+        <AutoFilterTable
           size="small"
           rowKey="id"
           style={{ marginTop: 10 }}
@@ -619,7 +620,7 @@ const BlacklistPage: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
         <Text strong style={{ fontSize: 13 }}>
           第二步：待禁用名单（{pending.length}）
         </Text>
-        <Table
+        <AutoFilterTable
           size="small"
           rowKey="id"
           dataSource={pending}
@@ -675,3 +676,4 @@ const BlacklistPage: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
 };
 
 export default BlacklistPage;
+

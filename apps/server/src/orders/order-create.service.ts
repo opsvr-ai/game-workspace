@@ -74,6 +74,21 @@ export class OrderCreateService {
         .findUnique({ where: { userId: dto.csUserId }, select: { id: true } })
         .catch(() => null);
       if (me) {
+        // 陪玩刚建过单，不管上一张是不是已经被系统几秒内结束，60 秒内都不允许再建第二张。
+        // 2026-10-28 王甲振 20:43-20:47 连出 1845~1851 一排单，就是重复点开始刷出来的。
+        const recent = await this.prisma.order.findFirst({
+          where: {
+            status: { not: 'CANCELLED' },
+            createdAt: { gt: new Date(Date.now() - 60 * 1000) },
+            OR: [{ companionId: me.id }, { coCompanionId: me.id }],
+          },
+          select: { orderCode: true, createdAt: true },
+        }).catch(() => null);
+        if (recent) {
+          throw new BadRequestException(
+            `你刚刚已经创建过订单 ${recent.orderCode || ''}，先结束上一单再建新单`,
+          );
+        }
         const pending = await this.prisma.order.findFirst({
           where: {
             status: { in: ['GRABBED', 'CONFIRMED'] },
@@ -85,7 +100,11 @@ export class OrderCreateService {
           // 老数据里存在「抢了但从来没开始、也没有任何会话」的僵尸单（徐建业 1090，
           // 2026-10-13 抢的，7 天没动）。这种单不该拦住新首单，先自动作废。
           const activeSession = await this.prisma.orderSession.findFirst({
-            where: { parentOrderId: pending.id, status: 'ACTIVE' },
+            where: { parentOrderId: pending.id, status: 'ACTIVE', startedAt: { not: null } },
+            select: { id: true },
+          }).catch(() => null);
+          const unstartedSession = activeSession ? null : await this.prisma.orderSession.findFirst({
+            where: { parentOrderId: pending.id, status: 'ACTIVE', startedAt: null },
             select: { id: true },
           }).catch(() => null);
           const staleMs = Date.now() - new Date(pending.updatedAt || pending.createdAt).getTime();
@@ -98,8 +117,18 @@ export class OrderCreateService {
               },
             }).catch(() => {});
           } else {
+            if (!activeSession && unstartedSession) {
+              throw new BadRequestException(
+                `订单 ${pending.orderCode || ''} 已抢到，但还没真正开始服务（可能搭档还没接受）；请先开始单陪或结束这一单，再建新单`,
+              );
+            }
+            if (!activeSession) {
+              throw new BadRequestException(
+                `订单 ${pending.orderCode || ''} 已抢到，但还没有开始服务；请到客户管理点「开始服务」，不打了就让客服撤回/作废这张单`,
+              );
+            }
             throw new BadRequestException(
-              `你手上还有订单 ${pending.orderCode || ''} 没结束，先处理完再建新单`,
+              `你手上还有订单 ${pending.orderCode || ''} 正在服务、还没结束，先结束服务再建新单`,
             );
           }
         }
@@ -289,6 +318,7 @@ export class OrderCreateService {
           customerAccountId: (dto as any).customerAccountId,
           customerPlatformAccount: (dto as any).customerPlatformAccount,
           customerWechat: dto.customerWechat,
+          customerWechatRemark: (dto as any).customerWechatRemark,
           customerWechatQr: (dto as any).customerWechatQr || undefined,
           customerRoomCode: String(dto.customerRoomCode || '')
             .replace(/^\s*房间码\s*[:：]?\s*/i, '')

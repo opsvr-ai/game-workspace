@@ -1,3 +1,4 @@
+import AutoFilterTable from '../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002
 // craftsman-ignore: TS001,TS002
 import React, { useEffect, useState, useCallback } from 'react';
@@ -785,40 +786,16 @@ const CustomersPage: React.FC = () => {
       key: 'actions',
       ...ACTIONS_COLUMN_COMPANION,
       render: (_: unknown, record: Customer) => {
-        const contactStatus = record.orders?.[0]?.contactStatus;
-        if (contactStatus === 'not_accepted') {
-          const orderId = record.orders?.[0]?.id;
-          return (
-            <Button
-              type="primary"
-              size="small"
-              style={{ background: SEMANTIC.success, borderColor: SEMANTIC.success }}
-              onClick={async () => {
-                if (!orderId) return;
-                try {
-                  await ordersApi.updateContact(orderId, { contactStatus: 'added' });
-                  message.success('已设置成功，客户可正常服务');
-                  fetchCustomers();
-                } catch (e: any) {
-                  message.error(extractErrorMessage(e, '操作失败'));
-                }
-              }}
-            >
-              设置成功
-            </Button>
-          );
-        }
         return (
           // 陪玩端操作按钮多（沟通 / 首单 / 发布订单 / 预约 / 存单），原来一行铺开会把表格顶宽、
           // 最右边那个按钮被切掉；这里在固定列宽内自动换行。
           <Space size={4} wrap style={{ maxWidth: '100%' }}>
-          {record.orders?.[0]?.id && (
-            <Button size="small" onClick={() => openChat(record)}>
-              沟通
-            </Button>
-          )}
           {(() => {
-            const grabbed = record.orders?.find((o: any) => o.status === 'GRABBED');
+            const grabbed = record.orders?.find(
+              (o: any) =>
+                (o.status === 'GRABBED' || o.status === 'CONFIRMED') &&
+                !(o.sessions ?? []).some((s: any) => s.startedAt || s.status === 'ACTIVE'),
+            );
             const firstDone = hasFirstOrder(record);
             // 只算「真动过」的单：退款 / 取消掉的单不算（那种情况他还是新客，该给「开始首单」）
             const hasAnyOrder = (record.orders ?? []).some((o: any) => o.status !== 'CANCELLED');
@@ -866,7 +843,7 @@ const CustomersPage: React.FC = () => {
                     })
                   }
                 >
-                  开始首单
+                  开始服务
                 </Button>
               );
             }
@@ -879,7 +856,7 @@ const CustomersPage: React.FC = () => {
               return (
                 <>
                   <Button type="primary" size="small" onClick={() => startFresh('first')}>
-                    开始首单
+                    开始服务
                   </Button>
                 </>
               );
@@ -888,14 +865,14 @@ const CustomersPage: React.FC = () => {
             if (canRenewNow(record) && !hasRenewed && !hasRepurchased) {
               return (
                 <Button type="primary" size="small" onClick={() => startFresh('renew')}>
-                  续单
+                  开始服务
                 </Button>
               );
             }
             // 续单打完 / 过了营业日 / 已经复购过：以后一直只给「复购」。
             return (
               <Button type="primary" size="small" onClick={() => startFresh('repurchase')}>
-                复购
+                开始服务
               </Button>
             );
           })()}
@@ -956,29 +933,20 @@ const CustomersPage: React.FC = () => {
                       暂停
                     </Button>
                   )}
-                  {!activeSession.pausedAt && (() => {
-                    // 中午 12 点后：续单切换为复购；复购单本身一直是复购。
-                    const isRepurchase = activeOrder.type === 'REPURCHASE' || new Date().getHours() >= 12;
-                    const continuationMode = isRepurchase ? 'REPURCHASE' : 'RENEW';
-                    const segDur = Number(activeSession.duration) || 1;
-                    const unit = Number(activeSession.claimedPrice) || 0;
-                    return (
-                      <Button
-                        size="small"
-                        onClick={() => {
-                          setContinueTarget({
-                            orderId: activeOrder.id,
-                            isDouble: !!activeSession.coCompanionId,
-                            mode: continuationMode,
-                            mainPrice: unit > 0 ? unit : (Number((activeSession as any).amount) || 0) / segDur,
-                            coPrice: activeSession.coCompanionId ? (Number(activeSession.coAmount) || 0) / segDur : 0,
-                          });
-                        }}
-                      >
-                        {isRepurchase ? '复购' : '续单'}
-                      </Button>
-                    );
-                  })()}
+                  {!activeSession.pausedAt && (
+                    <Button
+                      size="small"
+                      onClick={() => setContinueTarget({
+                        orderId: activeOrder.id,
+                        isDouble: !!activeSession.coCompanionId,
+                        mode: 'RENEW',
+                        mainPrice: Number(activeSession.claimedPrice || ((activeSession as any).duration ? (activeSession as any).amount / (activeSession as any).duration : 0)) || 0,
+                        coPrice: Number(activeSession.coAmount || 0) || 0,
+                      })}
+                    >
+                      继续服务
+                    </Button>
+                  )}
                   <Button
                     size="small"
                     danger
@@ -1010,26 +978,64 @@ const CustomersPage: React.FC = () => {
                 </Space>
               );
             }
-            // 双陪：搭档还没接受，不显示“服务中”
+            // 双陪：搭档还没接受。不能只显示一句「等待搭档接受」把主陪卡死：
+            // 主陪可以重新邀请、直接按单陪开打，或者客户不打了直接结束。
             return (
-              <Space size={4}>
+              <Space size={4} wrap>
                 <Tag color="orange">等待搭档接受</Tag>
                 <Button
                   size="small"
-                  danger
-                  onClick={() => cancelPendingSession(activeSession.id, activeOrder.id, activeOrder.type)}
+                  onClick={async () => {
+                    try {
+                      await ordersApi.broadcastPartnerInvite(activeSession.id);
+                      message.success('已重新广播邀请搭档');
+                      fetchCustomers();
+                    } catch (e: any) {
+                      message.error(extractErrorMessage(e, '重新邀请失败'));
+                    }
+                  }}
                 >
-                  取消邀请
+                  重新邀请
+                </Button>
+                <Button
+                  size="small"
+                  type="primary"
+                  onClick={async () => {
+                    try {
+                      await ordersApi.startSingleSession(activeSession.id, {
+                        claimedMode: activeSession.claimedMode || '机密',
+                        claimedPrice: Number(activeSession.claimedPrice) || 35,
+                        duration: Number(activeSession.duration) || 1,
+                        useDeposit: !!activeSession.paidByDeposit,
+                      });
+                      (window as any).electronAPI?.sessionWatch?.(activeSession.id);
+                      message.success('已按单陪开始，计时和结束服务入口已开启');
+                      fetchCustomers();
+                    } catch (e: any) {
+                      message.error(extractErrorMessage(e, '开始单陪失败'));
+                    }
+                  }}
+                >
+                  开始单陪
+                </Button>
+                <Button
+                  size="small"
+                  danger
+                  onClick={() => {
+                    setEndServiceTarget({
+                      sessionId: activeSession.id,
+                      orderId: activeOrder.id,
+                      paidByDeposit: !!activeSession.paidByDeposit,
+                      depositBalance: Number(record.depositBalance) || 0,
+                      suggestedDeduct: 0,
+                    });
+                  }}
+                >
+                  结束服务
                 </Button>
               </Space>
             );
           })()}
-          <Button size="small" onClick={() => setCreateOrderOpen(true)}>
-            发布订单
-          </Button>
-          <Button size="small" onClick={() => openScheduleModal(record)}>
-            预约
-          </Button>
           <Button size="small" onClick={() => {
             setDepositCustomer(record);
             setDepositAmount(null);
@@ -1037,21 +1043,6 @@ const CustomersPage: React.FC = () => {
             setDepositNote('');
           }}>
             存单
-          </Button>
-          <Button type="link" size="small" onClick={() => navigate(`/companion/customers/${record.id}`)}>
-            查看
-          </Button>
-          <Button
-            type="link"
-            danger
-            size="small"
-            onClick={() => {
-              setDeleteCustomer(record);
-              setDeleteReason('');
-              setDeleteScreenshot('');
-            }}
-          >
-            申请删除
           </Button>
           </Space>
         );
@@ -1119,6 +1110,15 @@ const CustomersPage: React.FC = () => {
     });
   }
 
+  // 陪玩抢到单 / 添加成功后，客户管理最上方直接把「待开始服务」的订单资料摊开：
+  // 房间码、客户微信、游戏ID、客服微信、备注都在这里，不用再返回订单页找。
+  const pendingStartItems = isCompanion
+    ? customers.flatMap((c: Customer) => (c.orders || [])
+        .filter((o: any) => (o.status === 'GRABBED' || o.status === 'CONFIRMED')
+          && !(o.sessions || []).some((s: any) => s.startedAt || s.status === 'ACTIVE'))
+        .map((o: any) => ({ customer: c, order: o })))
+    : [];
+
   return (
     <ConfigProvider locale={zhCN}>
       <div>
@@ -1177,6 +1177,68 @@ const CustomersPage: React.FC = () => {
           }
         />
         <AnnouncementBar slot="customers" />
+        {isCompanion && pendingStartItems.length > 0 ? (
+          <Card
+            size="small"
+            style={{ marginBottom: 12, borderColor: '#ffd591', background: '#fffaf2' }}
+            title={<span>待开始服务（{pendingStartItems.length} 单）<span style={{ fontWeight: 400, fontSize: 12, color: TEXT.secondary, marginLeft: 8 }}>房间码 / 客户微信 / 游戏ID / 备注都在这里，核对后直接点开始服务</span></span>}
+          >
+            {pendingStartItems.map(({ customer, order }) => {
+              const cf = order.customFields || {};
+              const roomCode = String(cf.customerRoomCode || '').trim();
+              const custWechat = String(cf.customerWechat || customer.wechatId || '').trim();
+              const nickname = String(cf.customerNickname || customer.wechatId || customer.customerCode || '').trim();
+              const csWechat = String(cf.csWorkWechatName || cf.workWechatName || '').trim();
+              const gameId = String(cf.customerGameId || '').trim();
+              const yy = String(cf.customerYy || '').trim();
+              const kook = String(cf.customerPlatformAccount || '').trim();
+              const note = String(cf.deltaNote || order.notes || '').trim();
+              return (
+                <div key={order.id} style={{ padding: '10px 0', borderBottom: '1px dashed #ffe2b8' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <Tag color="orange" style={{ marginInlineEnd: 0 }}>待开始</Tag>
+                    <b style={{ fontSize: 15 }}>{order.gameName || '游戏'}</b>
+                    <span>订单 {order.orderCode || order.id?.slice(0, 8) || '-'}</span>
+                    <span>客户：{nickname || '—'}</span>
+                    <span>金额：¥{Number(order.amount || 0)} · 时长：{order.duration || 1} 小时</span>
+                    <span style={{ color: TEXT.secondary }}>来源：{String(cf.customerSource || customer.platform || '—')} / {String(cf.customerSourceAccount || customer.platformAccount || '—')}</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', marginTop: 6, fontSize: 13 }}>
+                    <span>房间码：<b style={{ color: roomCode ? '#1677ff' : TEXT.tertiary, fontSize: 15 }}>{roomCode || '未填写'}</b></span>
+                    <span>客户微信：<b>{custWechat || '—'}</b></span>
+                    <span>微信ID备注：{String(cf.customerWechatRemark || '—')}</span>
+                    <span>游戏ID：{gameId || '—'}</span>
+                    {yy ? <span>YY号：{yy}</span> : null}
+                    {kook ? <span>KOOK号：{kook}</span> : null}
+                    <span>客服微信：{csWechat || '—'}</span>
+                    <span>客户账号ID：{String(cf.customerAccountId || '—')}</span>
+                  </div>
+                  {note ? <div style={{ marginTop: 6, fontSize: 13 }}>备注：<span style={{ color: SEMANTIC.warningDeep }}>{note}</span></div> : null}
+                  <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+                    <Button
+                      type="primary"
+                      size="small"
+                      onClick={() => setStartServiceOrder({
+                        id: order.id,
+                        gameName: order.gameName,
+                        mode: 'first',
+                        depositBalance: Number(customer.depositBalance) || 0,
+                        initialValues: {
+                          claimPrice: order.amount || null,
+                          claimDuration: order.duration || 1,
+                          claimMode: cf.deltaMission || '机密',
+                        },
+                      })}
+                    >
+                      开始服务
+                    </Button>
+                    <Button size="small" onClick={() => navigate(`/companion/orders?orderId=${order.id}`)}>查看订单</Button>
+                  </div>
+                </div>
+              );
+            })}
+          </Card>
+        ) : null}
         <Tabs
           defaultActiveKey="list"
           items={[
@@ -1206,7 +1268,7 @@ const CustomersPage: React.FC = () => {
                     <TableSkeleton columns={6} rows={5} />
                   ) : (
                     <Card size="small" style={{ overflow: 'auto' }}>
-                      <Table
+                      <AutoFilterTable
                         className="data-table"
                         size="small"
                         columns={columns}
@@ -1245,8 +1307,8 @@ const CustomersPage: React.FC = () => {
                         )}
                         rowKey="id"
                         loading={loading}
-                        rowClassName={(record) => (servingSessionOf(record as Customer, myCompanionId, endedSessionIds) ? 'chunlv-row-serving' : '')}
-                        onRow={(record) => ({
+                        rowClassName={(record: any) => (servingSessionOf(record as Customer, myCompanionId, endedSessionIds) ? 'chunlv-row-serving' : '')}
+                        onRow={(record: any) => ({
                           style: { cursor: 'pointer' },
                           onClick: (e: React.MouseEvent) => {
                             if (isRowClickIgnored(e)) return;
@@ -1260,7 +1322,7 @@ const CustomersPage: React.FC = () => {
                             : sumWidths(CUSTOMER_TABLE_KEYS),
                         }}
                         locale={{ emptyText: '暂无客户数据' }}
-                        pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 条` }}
+                        pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t: number) => `共 ${t} 条` }}
                       />
                     </Card>
                   )}
@@ -1717,3 +1779,5 @@ const CustomersPage: React.FC = () => {
 };
 
 export default CustomersPage;
+
+

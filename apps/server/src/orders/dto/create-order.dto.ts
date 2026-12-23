@@ -27,6 +27,8 @@ export class CreateOrderDto {
   @IsOptional() @IsString() customerAccountId?: string;
   @IsOptional() @IsString() customerPlatformAccount?: string;
   @IsOptional() @IsString() customerWechat?: string;
+  /** 微信ID备注：客户给的是手机号时，记录微信里能看到的微信号/备注名。 */
+  @IsOptional() @IsString() customerWechatRemark?: string;
   @IsOptional() @IsString() customerYy?: string;
   @IsOptional() @IsString() customerWechatQr?: string;
   @IsOptional() @IsString() customerRoomCode?: string;

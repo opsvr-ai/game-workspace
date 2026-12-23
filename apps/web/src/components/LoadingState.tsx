@@ -16,7 +16,7 @@
  *  4. 「刷新时的转圈遮罩」（内容已经在了、只是正在重取）用 `<Spin spinning>` 包着，
  *     那是另一种语义，不用本组件。
  */
-import React, { memo } from 'react';
+import React, { memo, useEffect } from 'react';
 import { Spin } from 'antd';
 import { TEXT } from '../styles/tokens';
 
@@ -33,7 +33,20 @@ const LoadingState: React.FC<LoadingStateProps> = ({
   tip = '加载中…',
   minHeight = 180,
   size = 'default',
-}) => (
+}) => {
+  // 页面卡在转圈（接口没回 / chunk 加载失败）时自动恢复一次；60 秒内不重复刷新，避免死循环。
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState !== 'visible') return;
+      const key = `loading-auto-reload:${window.location.pathname}`;
+      const last = Number(sessionStorage.getItem(key) || 0);
+      if (Date.now() - last < 60_000) return;
+      sessionStorage.setItem(key, String(Date.now()));
+      window.location.reload();
+    }, 20_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
   <div
     role="status"
     aria-live="polite"
@@ -54,6 +67,7 @@ const LoadingState: React.FC<LoadingStateProps> = ({
       <span style={{ color: TEXT.tertiary, fontSize: 13, lineHeight: '20px' }}>{tip}</span>
     ) : null}
   </div>
-);
+  );
+};
 
 export default memo(LoadingState);

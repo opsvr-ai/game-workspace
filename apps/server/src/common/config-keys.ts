@@ -55,6 +55,7 @@ export const CONFIG_KEYS = [
   'options.fail_reasons',
   'traffic.account_types',
   'traffic.account_columns',
+  'traffic.phone_numbers',
   'games',
   'ranks',
   'identity.app_code',
@@ -132,6 +133,12 @@ export const CONFIG_KEYS = [
   'excellence.battle_screenshot_bonus_cap',
   'excellence.low_tier_auto_resign_days',
   'excellence.revenue_tiers',
+  'customer_profit.jimi_baseline',
+  'customer_profit.jueju_baseline',
+  'customer_profit.middle_threshold',
+  'customer_profit.top_threshold',
+  'customer_profit.duration_gap_threshold_hours',
+  'customer_profit.duration_gap_deduct_per_hour',
   'excellence.renew_tiers',
   'excellence.repurchase_tiers',
   'excellence.first_success_tiers',
@@ -202,7 +209,8 @@ export type ConfigValueType =
   | 'account_columns'
   | 'note_benchmarks'
   | 'expense_items'
-  | 'game_hours';
+  | 'game_hours'
+  | 'json';
 
 /** 单条配置的类型化定义。 */
 export interface ConfigDefinition<T = any> {
@@ -369,6 +377,8 @@ export function configValueError(key: string, value: any): string | null {
     case 'object':
       if (!isPlainObject(value)) return '应为对象';
       break;
+    case 'json':
+      break;
     case 'boolean_map': {
       const err = validateBooleanMap(value);
       if (err) return err;
@@ -476,6 +486,12 @@ const CONFIG_DEFINITIONS = {
     default: DEFAULT_CONFIGS['traffic.account_columns'],
     validate: validateAccountColumns,
     description: '平台账号自定义列',
+  },
+  'traffic.phone_numbers': {
+    type: 'json',
+    scope: 'STUDIO',
+    default: [],
+    description: '手机号管理（运营商 / 主副卡 / 注册平台）',
   },
   games: {
     type: 'string[]',
@@ -647,13 +663,13 @@ const CONFIG_DEFINITIONS = {
     description: '到点语音提醒的播报内容',
   },
 
-  // ── 异常预警 / 报账 / 营业日 ──
+  // ── 异常预警 / 业绩 / 营业日 ──
   'anomaly.revenue_drop_percent': { type: 'integer', scope: 'STUDIO', default: 50, description: '业绩下滑预警（%）' },
   'anomaly.hours_drop_percent': { type: 'integer', scope: 'STUDIO', default: 50, description: '时长下滑预警（%）' },
   'anomaly.spend_drop_percent': { type: 'integer', scope: 'STUDIO', default: 50, description: '消费下滑预警（%）' },
   'anomaly.price_tier_downgrade_enabled': { type: 'boolean', scope: 'STUDIO', default: true, description: '单价档位降级预警' },
-  'billing.report_diff_warning_yuan': { type: 'number', scope: 'STUDIO', default: 10, description: '报账差额预警（元）' },
-  'billing.cs_access': { type: 'boolean', scope: 'STUDIO', default: true, description: '客服是否可进报账' },
+  'billing.report_diff_warning_yuan': { type: 'number', scope: 'STUDIO', default: 10, description: '业绩差额预警（元）' },
+  'billing.cs_access': { type: 'boolean', scope: 'STUDIO', default: true, description: '客服是否可进业绩' },
   'studio.day_start_hour': { type: 'integer', scope: 'STUDIO', default: 12, description: '营业日起点（点）' },
   'expense.monthly_items': {
     type: 'expense_items',
@@ -712,6 +728,14 @@ const CONFIG_DEFINITIONS = {
     validate: validateScoreTiers,
     description: '首单成功率档位分',
   },
+
+  // ── 客户利润评分（店长可改自己工作室的标准）──
+  'customer_profit.jimi_baseline': { type: 'number', scope: 'STUDIO', default: 35, description: '机密单桥接基准（元/人/时）' },
+  'customer_profit.jueju_baseline': { type: 'number', scope: 'STUDIO', default: 30, description: '绝密单桥接基准（元/人/时）' },
+  'customer_profit.middle_threshold': { type: 'number', scope: 'STUDIO', default: 60, description: '客户利润及格/中等马线' },
+  'customer_profit.top_threshold': { type: 'number', scope: 'STUDIO', default: 80, description: '客户利润上等马线' },
+  'customer_profit.duration_gap_threshold_hours': { type: 'number', scope: 'STUDIO', default: 1, description: '系统时长与业绩折算时长差额超过多少小时开始扣分' },
+  'customer_profit.duration_gap_deduct_per_hour': { type: 'number', scope: 'STUDIO', default: 5, description: '每多差1小时扣多少分' },
 
   // ── 桥接价格 ──
   'bridge.secret_price_yuan': { type: 'number', scope: 'STUDIO', default: 35, description: '机密单价格（元）' },

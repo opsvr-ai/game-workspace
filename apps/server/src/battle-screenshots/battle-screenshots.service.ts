@@ -2,6 +2,7 @@ import { Injectable, BadRequestException, NotFoundException, ForbiddenException 
 import { PrismaService } from '../prisma/prisma.service';
 import { resolveConfigsRaw } from '../common/studio-config';
 import { actorOfStudio, scopeWhere } from '../common/scope';
+import { businessDayKey } from '../common/business-day';
 
 @Injectable()
 export class BattleScreenshotsService {
@@ -142,7 +143,7 @@ export class BattleScreenshotsService {
       ? 'APPROVED'
       : statuses.every((v) => v === 'REJECTED')
         ? 'REJECTED'
-        : 'PENDING';
+        : 'PARTIAL';
     await this.prisma.battleScreenshot.update({
       where: { id },
       data: {
@@ -154,6 +155,55 @@ export class BattleScreenshotsService {
       },
     });
     return { id, status: groupStatus, imageStatuses: statuses, companionId: item.companionId, studioId: item.studioId };
+  }
+
+  async materialPoints(companionId: string) {
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const dayKey = businessDayKey(now);
+    const [items, monthLogs, todayLogs] = await Promise.all([
+      this.prisma.battleScreenshot.findMany({
+        where: { companionId, createdAt: { gte: monthStart } },
+        select: { images: true, imageStatuses: true, status: true },
+      }),
+      this.prisma.companionQuotaLog.count({
+        where: { companionId, reason: 'MATERIAL', createdAt: { gte: monthStart } },
+      }),
+      this.prisma.companionQuotaLog.count({
+        where: { companionId, reason: 'MATERIAL', dayKey },
+      }),
+    ]);
+    let approved = 0;
+    for (const item of items) {
+      const statuses = Array.isArray(item.imageStatuses) ? (item.imageStatuses as string[]) : [];
+      if (statuses.length) approved += statuses.filter((s) => s === 'APPROVED').length;
+      else if (item.status === 'APPROVED') approved += item.images.length;
+    }
+    const points = Math.max(0, approved - monthLogs * 6);
+    return { approved, used: monthLogs * 6, points, exchanges: monthLogs, todayExchanges: todayLogs, dayKey };
+  }
+
+  async exchangeQuota(companionId: string, studioId: string | null) {
+    const info = await this.materialPoints(companionId);
+    if (info.todayExchanges >= 2) throw new BadRequestException('今天最多兑换 2 个名额');
+    if (info.points < 6) throw new BadRequestException(`素材分不足，还差 ${6 - info.points} 分`);
+    await this.prisma.$transaction([
+      this.prisma.companionQuotaLog.create({
+        data: {
+          companionId,
+          studioId,
+          delta: 1,
+          reason: 'MATERIAL',
+          note: '6 素材分兑换 1 个抢单名额',
+          dayKey: info.dayKey,
+        },
+      }),
+      this.prisma.companion.update({
+        where: { id: companionId },
+        data: { quotaBalance: { increment: 1 } },
+      }),
+    ]);
+    return this.materialPoints(companionId);
   }
 
   private async getBonusPerApproval(studioId?: string | null): Promise<number> {

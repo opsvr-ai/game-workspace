@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 import React, { useState, useEffect, useCallback, createElement, useMemo } from 'react';
 import { Table, Tag, Typography, DatePicker, Select, Button, Space, Tooltip } from 'antd';
 import { message } from '../../utils/feedback';
@@ -264,7 +265,7 @@ const AttendancePage: React.FC = () => {
       </div>
 
       {companionOn && (
-        <Table
+        <AutoFilterTable
           columns={columns}
           dataSource={records}
           rowKey="id"
@@ -287,7 +288,7 @@ const AttendancePage: React.FC = () => {
         </div>
         <Button icon={createElement(ReloadOutlined)} onClick={fetchStaffRecords} loading={staffLoading}>刷新</Button>
       </div>
-      <Table
+      <AutoFilterTable
         columns={staffColumns}
         dataSource={staffRecords}
         rowKey="id"
@@ -305,3 +306,4 @@ const AttendancePage: React.FC = () => {
 };
 
 export default AttendancePage;
+

@@ -1,3 +1,4 @@
+import AutoFilterTable from '../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002
 import React, { useState, useEffect, useCallback } from 'react';
 import {
@@ -107,7 +108,6 @@ const BillingOverview: React.FC = () => {
   const [reportVisible, setReportVisible] = useState(false);
   const [todayOrders, setTodayOrders] = useState<any[]>([]);
   const [reportScreenshots, setReportScreenshots] = useState<Record<string,string>>({});
-  const [reportTotalScreenshot, setReportTotalScreenshot] = useState('');
   const [reportAmounts, setReportAmounts] = useState<Record<string,number>>({});
   const [reportRemarks, setReportRemarks] = useState<Record<string,string>>({});
   const [reportSubmitting, setReportSubmitting] = useState(false);
@@ -120,7 +120,7 @@ const BillingOverview: React.FC = () => {
   });
   const [reportLoading, setReportLoading] = useState(false);
 
-  // 报账取数：营业日（每天中午 12 点换日），已报过账的场次不再重复出现；
+  // 业绩取数：营业日（每天中午 12 点换日），已报过账的场次不再重复出现；
   // mode='unreported' 时把最近 14 天漏报的一起拉出来补报。
   const loadReport = async (mode: 'day' | 'unreported', day?: string) => {
     setReportLoading(true);
@@ -162,15 +162,14 @@ const BillingOverview: React.FC = () => {
       });
       setReportAmounts(amounts);
       setReportScreenshots(shots);
-      setReportTotalScreenshot('');
       setReportVisible(true);
       if (mapped.length === 0) {
         message.info(
-          mode === 'unreported' ? '最近 14 天没有漏报的单' : '这个营业日没有待报账的单',
+          mode === 'unreported' ? '最近 14 天没有漏交业绩的单' : '这个营业日没有待提交业绩的单',
         );
       }
     } catch {
-      message.error('加载报账数据失败');
+      message.error('加载业绩数据失败');
     } finally {
       setReportLoading(false);
     }
@@ -215,7 +214,7 @@ const BillingOverview: React.FC = () => {
       setOverviewData(res.data);
       setCompanions(res.data?.companions ?? []);
     } catch {
-      message.error('加载报账概览失败');
+      message.error('加载业绩概览失败');
     } finally {
       setLoading(false);
     }
@@ -410,25 +409,12 @@ const BillingOverview: React.FC = () => {
       }
     : undefined;
 
-  const uploadReportTotalScreenshot = async (file: File) => {
-    const fd = new FormData();
-    fd.append('file', file);
-    try {
-      const { data } = await http.post('/upload/screenshot', fd);
-      setReportTotalScreenshot(data.data?.url || data.url || '');
-      message.success('截图已上传');
-    } catch {
-      message.error('上传失败');
-    }
-    return false;
-  };
-
   return (
     <div>
       {/* Title Bar */}
       <Row justify="space-between" align="middle" style={{ marginBottom: 12 }}>
         <Col>
-          <PageHeader title="报账系统" subtitle="陪玩报账、支取与结算这一路的账都在这里" />
+          <PageHeader title="业绩系统" subtitle="陪玩业绩、支取与结算这一路的账都在这里" />
         </Col>
         <Col>
           <Space>
@@ -463,7 +449,7 @@ const BillingOverview: React.FC = () => {
 
       <AnnouncementBar slot="billing" />
 
-      {/* 我的报账微信码（陪玩自己传一次，财务报账 / 发工资时点开扫一扫）——老板 2026-09-29 */}
+      {/* 我的业绩微信码（陪玩自己传一次，财务业绩 / 发工资时点开扫一扫）——老板 2026-09-29 */}
       {isCompanion && <MyPayoutQrCard />}
 
       {loading && !overviewData ? (
@@ -539,7 +525,7 @@ const BillingOverview: React.FC = () => {
                   title={
                     <Space>
                       <Text strong>{day.date}</Text>
-                      <Tag color="blue">{day.reports.length}条报账</Tag>
+                      <Tag color="blue">{day.reports.length}条业绩</Tag>
                       <Text style={{ color: SEMANTIC.danger, fontWeight: 600 }}>¥{day.totalAmount.toFixed(1)}</Text>
                       <Tag>{allScreenshots.length}张截图</Tag>
                     </Space>
@@ -626,7 +612,7 @@ const BillingOverview: React.FC = () => {
 
         {/* Withdrawal Records Table */}
         <Card title="支取记录" size="small" style={{ borderRadius: 8 }}>
-          <Table
+          <AutoFilterTable
             dataSource={records}
             rowKey="id"
             size="middle"
@@ -652,7 +638,7 @@ const BillingOverview: React.FC = () => {
               上报业绩
             </Button>
             <Button icon={<HistoryOutlined />} loading={reportLoading} onClick={() => loadReport('unreported')}>
-              补报漏单
+              补交漏掉的业绩
             </Button>
               <Button type="primary" icon={IconSwap} onClick={() => setWithdrawVisible(true)}>申请支取</Button>
             </Space>
@@ -692,12 +678,12 @@ const BillingOverview: React.FC = () => {
       <Modal title="📋 上报业绩" open={reportVisible} width={1600}
         onOk={async () => {
           const total = Object.values(reportAmounts).reduce((s: number, v: number) => s + (v || 0), 0);
-          if (total <= 0) {
-            message.warning('请填写实际报账金额');
+          if (todayOrders.some((o) => !(Number(reportAmounts[o.id]) > 0))) {
+            message.warning('每一单的实收金额都要填写');
             return;
           }
-          if (!reportTotalScreenshot) {
-            message.warning('请上传转账截图');
+          if (total <= 0) {
+            message.warning('请填写实际业绩金额');
             return;
           }
           setReportSubmitting(true);
@@ -715,7 +701,7 @@ const BillingOverview: React.FC = () => {
               coName: o.coName,
               remark: reportRemarks[o.id] || '',
             }));
-            await http.post('/billing/report-today-v2', { items, totalScreenshotUrl: reportTotalScreenshot });
+            await http.post('/billing/report-today-v2', { items });
             message.success('已提交审核');
             setReportVisible(false);
             fetchOverview();
@@ -741,12 +727,12 @@ const BillingOverview: React.FC = () => {
             每天中午 12 点换日：12 点前打的单算前一天
           </Text>
           <Button size="small" onClick={() => loadReport('unreported')} loading={reportLoading}>
-            补报最近 14 天漏报
+            补交最近 14 天漏掉的业绩
           </Button>
         </div>
         {todayOrders.length === 0 ? (
           <div style={{ textAlign: 'center', padding: 40, color: TEXT.tertiary }}>
-            这个营业日没有待报账的单（已报过的单不会重复出现）
+            这个营业日没有待提交业绩的单（已提交业绩的单不会重复出现）
           </div>
         ) : (
           <div style={{ maxHeight: 620, overflowY: 'auto' }}>
@@ -816,6 +802,8 @@ const BillingOverview: React.FC = () => {
           <div style={{ background: BG.base, border: '1px solid #E5E7EB', borderRadius: 8, padding: 14, marginTop: 12 }}>
             <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', alignItems: 'center' }}>
               <Text>共 {todayOrders.length} 单</Text>
+              <Text>主陪 {todayOrders.filter((o) => !o.isPartner).length} 单</Text>
+              <Text>副陪 {todayOrders.filter((o) => o.isPartner).length} 单</Text>
               <Text>应报总额（系统）：<b style={{ color: BRAND.primary }}>¥{reportSystemTotal.toFixed(1)}</b></Text>
               <Text>实际总额（陪玩填）：<b style={{ color: SEMANTIC.success }}>¥{reportActualTotal.toFixed(1)}</b></Text>
               <Text>
@@ -826,17 +814,9 @@ const BillingOverview: React.FC = () => {
                 {Math.abs(reportDiff) >= 0.01 && <Text type="secondary" style={{ marginLeft: 6, fontSize: 12 }}>请核对每单实际到账金额</Text>}
               </Text>
             </div>
-            <div style={{ marginTop: 10 }}>
-              <Text strong>转账截图（必传）：</Text>
-              <PasteImageBox onFile={uploadReportTotalScreenshot} style={{ marginTop: 4 }}>
-                <Upload showUploadList={false} accept="image/*" beforeUpload={uploadReportTotalScreenshot}>
-                  <Button icon={<UploadOutlined />}>{reportTotalScreenshot ? '重新上传截图' : '上传截图'}</Button>
-                </Upload>
-                {reportTotalScreenshot && <a href={reportTotalScreenshot} target="_blank" rel="noreferrer" style={{ marginLeft: 8 }}>查看已传截图</a>}
-              </PasteImageBox>
-            </div>
           </div>
         )}
+        <MyPayoutQrCard />
       </Modal>
 
       {/* Company Transfer Modal */}
@@ -917,3 +897,5 @@ const BillingOverview: React.FC = () => {
 };
 
 export default BillingOverview;
+
+

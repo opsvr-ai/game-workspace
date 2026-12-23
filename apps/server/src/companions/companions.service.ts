@@ -11,6 +11,7 @@ import {
 } from '../common/business-day';
 import { companionMonthRevenueParts, companionOrderRevenue } from '../common/order-revenue';
 import { checkEntertainmentEligibility, computeEntertainmentFee, entertainmentBasisRevenue, isEntertainmentFree, loadEntertainmentRule, loadEntertainmentStanding, manualTodayBoost, manualTodayBoosts, sumDepositPlayedToday } from '../common/entertainment-fee';
+import { cancelScheduledRelease } from '../common/companion-presence';
 import { roundToJiao } from '../common/money';
 import { resolveConfigsRaw } from '../common/studio-config';
 import { CompanionRevenueService } from './companion-revenue.service';
@@ -215,16 +216,11 @@ export class CompanionsService implements OnModuleInit {
       // 2026-10-19 老板报「管理账号怎么也是上等马中等马」——以前这里对非陪玩返回 'MIDDLE'。
       tier: u.companion ? excellence.get(u.companion.id)?.tier ?? 'MIDDLE' : null,
       rankScore: u.companion ? excellence.get(u.companion.id)?.rankScore ?? 0 : 0,
-      renewRate: u.companion ? excellence.get(u.companion.id)?.renewRate ?? 0 : 0,
-      repurchaseRate: u.companion ? excellence.get(u.companion.id)?.repurchaseRate ?? 0 : 0,
-      // 首单成功率（老板 2026-10-04 首页看板要用）：跟续单率 / 复购率同一套口径，
-      // 在这里一起下发，省得首页再逐个去问一次。
-      newRate: u.companion ? excellence.get(u.companion.id)?.newRate ?? 0 : 0,
       orderCount: u.companion ? excellence.get(u.companion.id)?.orderCount ?? 0 : 0,
     }));
   }
 
-  async findAll(user: any, includeBridged = false, includeResigned = false) {
+  async findAll(user: any, includeBridged = false, includeResigned = false, includeOnline = false) {
     const where: any = {};
     if (!includeResigned) {
       // 跟人员列表（listPersonnel）同一个口径：默认**不返回已离职的人**。
@@ -239,7 +235,16 @@ export class CompanionsService implements OnModuleInit {
       if (includeBridged && actor.studioId) {
         // 统一作用域：本店 + 桥接店（与老代码 `{ in: [本店, ...桥接] }` 等价）
         const bridgedIds = await this.bridgeService.getBridgedStudioIds(actor.studioId);
-        Object.assign(where, scopeWhere(actor, { bridgedIds }));
+        if (includeOnline) {
+          const online = await this.prisma.studio.findMany({
+            where: { type: 'RENTAL' },
+            select: { id: true },
+          });
+          const ids = [...new Set([actor.studioId, ...bridgedIds, ...online.map((s) => s.id)])];
+          where.studioId = { in: ids };
+        } else {
+          Object.assign(where, scopeWhere(actor, { bridgedIds }));
+        }
       } else {
         // 统一作用域：店长 / 客服只看本店
         Object.assign(where, scopeWhere(actor));
@@ -300,7 +305,7 @@ export class CompanionsService implements OnModuleInit {
 
     return companions.map((c) => ({
       ...c,
-      // 报账微信码只有财务/客服/店长看得到；陪玩只能看自己的（自己的那份在「报账」页里）
+      // 业绩微信码只有财务/客服/店长看得到；陪玩只能看自己的（自己的那份在「业绩」页里）
       payoutQrUrl: user.role === 'COMPANION' ? null : c.payoutQrUrl,
       processStatus: blockedSet.has(c.id) ? 'BLOCKED' : (killMap.get(c.id) || 0) >= 1 ? 'WARNING' : 'NORMAL',
       todayOrderCount: (orderCounts.get(c.id) || 0) + (budanCounts.get(c.id) || 0),
@@ -328,8 +333,9 @@ export class CompanionsService implements OnModuleInit {
    *  - 金额保护：桥接工作室的人一律不显示业绩/本单金额（只留订单信息：在打什么、跟谁、多久、单号）；
    *    陪玩端更是只在**自己那一格**显示业绩，同店同事也不给看，免得把别人的收入摊在所有人面前。
    */
-  async liveBoard(user: any, days = 1) {
+  async liveBoard(user: any, days = 1, scope?: string) {
     const periodDays = Math.min(30, Math.max(1, Math.floor(Number(days) || 1)));
+    const boardScope = String(scope || '').trim().toLowerCase();
     const viewerIsCompanion = user.role === 'COMPANION';
     const myCompanionId: string | null = viewerIsCompanion ? (user.companionId || null) : null;
 
@@ -353,8 +359,27 @@ export class CompanionsService implements OnModuleInit {
       } catch {
         // 桥接表查不到就退回只看本店，别把整个看板拖挂。
       }
-      // 统一作用域：本店 + 桥接工作室（桥接的人看得到、方便邀请；业绩由下面的 isBridged 保护）。
-      Object.assign(where, scopeWhere(actor, { bridgedIds: bridged }));
+      // 本店 / 其他店分开：其他店只允许看桥接工作室，绝不能把全站漏出去。
+      if (boardScope === 'own') {
+        where.studioId = ownId;
+      } else if (boardScope === 'other') {
+        const otherIds = bridged.filter((id) => id && id !== ownId);
+        where.studioId = { in: otherIds.length ? otherIds : ['__no_other_studio__'] };
+      } else {
+        // 不带 scope 保持旧行为：本店 + 桥接工作室。
+        Object.assign(where, scopeWhere(actor, { bridgedIds: bridged }));
+      }
+    } else if (boardScope === 'own' || boardScope === 'other') {
+      // 老板没有单一 studioId：默认本店取最早创建的直营店（蠢驴电竞），其余店放「其他店」。
+      const home = await this.prisma.studio.findFirst({
+        where: { type: 'DIRECT' },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      });
+      if (home?.id) {
+        ownStudioId = home.id;
+        where.studioId = boardScope === 'own' ? home.id : { not: home.id };
+      }
     }
 
     const companions = await this.prisma.companion.findMany({
@@ -413,7 +438,7 @@ export class CompanionsService implements OnModuleInit {
 
     // 今日业绩 / 今日单数 / 今日接单时长（老板 2026-10-03：「看板上要能直接看到业绩」）。
     // 业绩口径与结算完全一致：走 companionOrderRevenue（主陪扣掉搭档与分给别人的部分、
-    // 搭档拿 coAmount）——不在这里另起一套算法，否则看板跟报账/结算对不上。
+    // 搭档拿 coAmount）——不在这里另起一套算法，否则看板跟业绩/结算对不上。
     const { start: currentStart, end: dayEnd } = currentBusinessDayRange();
     const dayStart = new Date(currentStart.getTime() - (periodDays - 1) * 86_400_000);
     const dayNow = new Date();
@@ -642,10 +667,10 @@ export class CompanionsService implements OnModuleInit {
 
     // 排序：接单中 → 娱乐 → 空闲 → 休息 → 离线（同一组内按名字排，看着稳）。
     const rank = (r: any) => {
-      // 有活跃会话就是「打单中」——哪怕客户端刚好掉线：订单还在跑，派单的人更需要先看到
-      // 这一对，而不是把人藏进「离线」堆里（前端会在这一格上标「客户端已掉线」）。
-      if (r.serving) return 0;
+      // 客户端离线就排到离线区，哪怕还有未结束的订单：不能让看板把已经下机的人
+      // 一直顶在最上面显示「接单中」。
       if (!r.online) return 9;
+      if (r.serving) return 0;
       if (r.status === 'ENTERTAINMENT') return 1;
       if (r.status === 'AVAILABLE') return 2;
       if (r.status === 'RESTING') return 3;
@@ -692,6 +717,8 @@ export class CompanionsService implements OnModuleInit {
       where: { id },
       select: { status: true },
     });
+    // 本人主动换状态（尤其是结束服务后切娱乐）：取消“3 分钟后自动放空闲”的定时器。
+    if (current && current.status !== status) cancelScheduledRelease(id);
     // 已是当前状态：不用重置计时，但要确保有一条「当前状态」的未结束日志。
     // 老客户端只在上报状态变化时写日志；如果服务端状态被自动改过、或日志链断了，
     // 就会出现「在线空闲，但今日空闲 0 分钟」——这里补一条，从这次心跳开始重新计。
@@ -972,7 +999,7 @@ export class CompanionsService implements OnModuleInit {
   }
 
   /**
-   * 报账口径：统一用营业日（每天 12:00 为界）。
+   * 业绩口径：统一用营业日（每天 12:00 为界）。
    * 老板 2026-09-20：「每天中午 12 点前打的单、报的账都算前一天的」。
    * day 传 'YYYY-MM-DD' 表示补报那一天；不传就是当前营业日。
    */
@@ -985,7 +1012,7 @@ export class CompanionsService implements OnModuleInit {
     return { start, end, day: businessDayKey(new Date()) };
   }
 
-  /** 已经报过账的场次 id（报账单 description 里存了 items[].sessionId） */
+  /** 已经报过账的场次 id（业绩单 description 里存了 items[].sessionId） */
   private async getReportedSessionIds(companionId: string, since: Date): Promise<Set<string>> {
     const reports = await this.prisma.expenseReport
       .findMany({
@@ -1217,14 +1244,25 @@ export class CompanionsService implements OnModuleInit {
    * 拆成 primary / co / split 三块给陪玩端首页摊开显示 —— 他当**搭档**挣的那份是他自己的（实打实到手的钱），
    * 而**搭档（别人）那份永远不进他的数**：主陪只拿自己那格填的「主陪金额」、搭档只拿「搭档金额」。
    */
+  private async getRevenueResetAt(): Promise<Date | null> {
+    const row = await this.prisma.systemConfig
+      .findUnique({ where: { key: 'revenue.reset_at' } })
+      .catch(() => null);
+    const raw: any = (row?.value as any)?.at ?? row?.value;
+    const ms = raw ? new Date(raw).getTime() : 0;
+    return Number.isFinite(ms) && ms > 0 ? new Date(ms) : null;
+  }
+
   private async computeMonthRevenue(
     companionId: string,
   ): Promise<{ total: number; primary: number; co: number; split: number }> {
     const { start, end } = currentSettlementMonthRange();
+    const resetAt = await this.getRevenueResetAt();
+    const revenueStart = resetAt && resetAt > start ? resetAt : start;
     const orders = await this.prisma.order.findMany({
       where: {
         status: 'DONE',
-        createdAt: { gte: start, lt: end },
+        createdAt: { gte: revenueStart, lt: end },
         OR: [{ companionId }, { coCompanionId: companionId }],
       },
       select: { amount: true, coAmount: true, companionId: true, coCompanionId: true, customFields: true },
@@ -1240,6 +1278,8 @@ export class CompanionsService implements OnModuleInit {
 
   async getWorkbench(companionId: string) {
     const { start: today, end: tomorrow } = currentBusinessDayRange();
+    const revenueResetAt = await this.getRevenueResetAt();
+    const effectiveTodayStart = revenueResetAt && revenueResetAt > today ? revenueResetAt : today;
 
     // 今日业绩（老板 2026-10-07「口径 A：谁的钱算谁的」）：主陪算「主陪金额」、搭档算
     // 「搭档金额」，他当搭档打的那份也进今日业绩。以前只查 companionId（他自己当主陪的单），
@@ -1247,7 +1287,7 @@ export class CompanionsService implements OnModuleInit {
     const todayOrders = await this.prisma.order.findMany({
       where: {
         status: 'DONE',
-        createdAt: { gte: today, lt: tomorrow },
+        createdAt: { gte: effectiveTodayStart, lt: tomorrow },
         OR: [{ companionId }, { coCompanionId: companionId }],
       },
       select: { companionId: true, coCompanionId: true, amount: true, coAmount: true, customFields: true },
@@ -1258,10 +1298,11 @@ export class CompanionsService implements OnModuleInit {
     // 订单分型（口径 A：主陪算「主陪金额」、搭档算「搭档金额」；他当搭档打的那份也算他自己打过的单）
     // 范围 = 本营业月（当月 1 日 12:00 至次月 1 日 12:00），跟顶上「本月业绩」是同一批单。
     const { start: monthTypeStart, end: monthTypeEnd } = currentSettlementMonthRange();
+    const typeStart = revenueResetAt && revenueResetAt > monthTypeStart ? revenueResetAt : monthTypeStart;
     const typeOrders = await this.prisma.order.findMany({
       where: {
         status: 'DONE',
-        createdAt: { gte: monthTypeStart, lt: monthTypeEnd },
+        createdAt: { gte: typeStart, lt: monthTypeEnd },
         OR: [{ companionId }, { coCompanionId: companionId }],
       },
       select: {
@@ -1294,7 +1335,8 @@ export class CompanionsService implements OnModuleInit {
 
     // Today's order type breakdown（营业日 12:00 至次日 12:00；口径同上）
     const { start: todayStart, end: todayEnd } = currentBusinessDayRange();
-    const todayTypeOrders = typeOrders.filter((o) => o.createdAt >= todayStart && o.createdAt < todayEnd);
+    const statsStart = revenueResetAt && revenueResetAt > todayStart ? revenueResetAt : todayStart;
+    const todayTypeOrders = typeOrders.filter((o) => o.createdAt >= statsStart && o.createdAt < todayEnd);
     const todayStats: Record<string, any> = {};
     ['NEW', 'RENEW', 'REPURCHASE', 'TIP'].forEach((t) => {
       const rows = todayTypeOrders.filter((o) => o.type === t);
@@ -1310,7 +1352,7 @@ export class CompanionsService implements OnModuleInit {
 
     // Fetch today's budan/notes in one query
     const todayBudanOrders = await this.prisma.order.findMany({
-      where: { companionId, status: 'DONE', createdAt: { gte: todayStart, lte: todayEnd } },
+      where: { companionId, status: 'DONE', createdAt: { gte: statsStart, lte: todayEnd } },
       select: { customFields: true, notes: true },
     });
     // 阈值配置：按「本店店长填的 → 老板全局默认 → 代码兜底」解析
@@ -1367,7 +1409,7 @@ export class CompanionsService implements OnModuleInit {
     });
     const todayDepositPlayed = depositPlayedMap.get(companionId) || 0;
     const entertainmentBasis = entertainmentBasisRevenue(todayRevenue, todayDepositPlayed);
-    // 娱乐随时可进：门槛内免费，否则按小时计费（报账时体现）。
+    // 娱乐随时可进：门槛内免费，否则按小时计费（业绩时体现）。
     // 算法统一在 common/entertainment-fee.ts，跟看板、搭档结算、业绩预警同一套。
     const entertainmentFee = computeEntertainmentFee({
       minutes: durations.entertainment / 60,
@@ -1412,7 +1454,7 @@ export class CompanionsService implements OnModuleInit {
 
     // 本营业月业绩（口径 A，个人视角，只算自己那份）——分成阶梯与「订单占比 → 全月」共用这一份，只查一次
     const monthRev = await this.computeMonthRevenue(companionId);
-    const monthRevenue = monthRev.total;
+    const monthRevenue = Math.max(monthRev.total, Number((companion as any)?.monthlyRevenue || 0));
 
     if (splitMode === 'FIXED') {
       tierInfo = {
@@ -1501,9 +1543,6 @@ export class CompanionsService implements OnModuleInit {
     // 续单率 / 复购率跟评分系统用同一份口径（按客户算 + 最近 30 天）。
     // 这里原来按「订单类型」算，而线上几乎没人点「续单 / 复购」按钮（全库 0 条续单、1 条复购），
     // 结果陪玩端会出现「评分说明写 85%、看板写 0%」两套数（老板 2026-10-04 定稿口径时一起收口）。
-    const scoreNow = await this.excellence.computeOne(companionId).catch(() => null);
-    const renewRate = scoreNow?.renewRate ?? 0;
-    const repurchaseRate = scoreNow?.repurchaseRate ?? 0;
 
     return {
       todayRevenue: roundToJiao(todayRevenue),
@@ -1536,8 +1575,6 @@ export class CompanionsService implements OnModuleInit {
       monthlyOrderCount: monthlyAll,
       wechatAddRate,
       conversionRate,
-      renewRate,
-      repurchaseRate,
       todayBudanCount: todayBudanOrders.filter((o) =>
         (((o.customFields as Record<string, unknown> | null)?.deltaNote as string) || o.notes || '').includes('补单'),
       ).length,
@@ -1558,15 +1595,15 @@ export class CompanionsService implements OnModuleInit {
     return this.revenueService.getWallet(companionId);
   }
 
-  // ── 报账微信码（老板 2026-09-29）──────────────────────────────────────────
-  // 「每个陪玩在报账那里给他留个位置，让陪玩自己上传自己的报账微信码，
-  //   每次报账点开这个码，拿手机扫一扫就可以了。」
+  // ── 业绩微信码（老板 2026-09-29）──────────────────────────────────────────
+  // 「每个陪玩在业绩那里给他留个位置，让陪玩自己上传自己的业绩微信码，
+  //   每次业绩点开这个码，拿手机扫一扫就可以了。」
   // 所以收款码挂在陪玩档案上（Companion.payoutQrUrl）：陪玩自己传一次，财务在
-  // 「陪玩审核 + 支取」「报账与支取统计」里点开就能扫，不用每次在群里要图。
+  // 「陪玩审核 + 支取」「业绩与支取统计」里点开就能扫，不用每次在群里要图。
 
-  /** 我（陪玩）的报账微信码 */
+  /** 我（陪玩）的业绩微信码 */
   async getMyPayoutQr(companionId: string) {
-    if (!companionId) throw new ForbiddenException('只有陪玩能设置自己的报账微信码');
+    if (!companionId) throw new ForbiddenException('只有陪玩能设置自己的业绩微信码');
     const row = await this.prisma.companion.findUnique({
       where: { id: companionId },
       select: { id: true, payoutQrUrl: true, payoutQrUpdatedAt: true },
@@ -1575,9 +1612,9 @@ export class CompanionsService implements OnModuleInit {
     return { payoutQrUrl: row.payoutQrUrl || null, payoutQrUpdatedAt: row.payoutQrUpdatedAt || null };
   }
 
-  /** 上传 / 更换我（陪玩）的报账微信码 */
+  /** 上传 / 更换我（陪玩）的业绩微信码 */
   async setMyPayoutQr(companionId: string, url?: string | null) {
-    if (!companionId) throw new ForbiddenException('只有陪玩能设置自己的报账微信码');
+    if (!companionId) throw new ForbiddenException('只有陪玩能设置自己的业绩微信码');
     const clean = (url || '').trim();
     if (!clean) throw new BadRequestException('请先上传收款码图片');
     if (!/^(https?:\/\/|\/)\S+$/.test(clean)) {
@@ -1671,6 +1708,10 @@ export class CompanionsService implements OnModuleInit {
 
   // ── Work WeChat Management ──
 
+  async listAllWorkWechats() {
+    return this.wechatService.listAllWorkWechats();
+  }
+
   async listWorkWechats(studioId: string, user?: any) {
     return this.wechatService.listWorkWechats(studioId, user);
   }
@@ -1691,8 +1732,8 @@ export class CompanionsService implements OnModuleInit {
     return this.wechatService.unbindWechat(id);
   }
 
-  async bindCsUser(id: string, csUserId: string) {
-    return this.wechatService.bindCsUser(id, csUserId);
+  async bindCsUser(id: string, csUserId: string, actor?: any) {
+    return this.wechatService.bindCsUser(id, csUserId, actor);
   }
 
   async unbindCsUser(id: string) {
@@ -1853,12 +1894,14 @@ export class CompanionsService implements OnModuleInit {
       // 填了被这里忽略，等于白填。
       // 存的是「补录差额」，所以填多少、今天的今日业绩就是多少（打单算出来的那部分照旧算在里面）。
       // 只算补录的那一个营业日，过了自动失效（判定见 common/entertainment-fee.ts 的 manualTodayBoost）。
-      // 这里**不写钱包台账**：今日业绩不是钱，写进去会让陪玩的「报账 / 支取日历」凭空多一笔收入。
+      // 这里**不写钱包台账**：今日业绩不是钱，写进去会让陪玩的「业绩 / 支取日历」凭空多一笔收入。
       const { start: dayStart, end: dayEnd } = currentBusinessDayRange();
+      const resetAt = await this.getRevenueResetAt();
+      const revenueDayStart = resetAt && resetAt > dayStart ? resetAt : dayStart;
       const dayOrders = await this.prisma.order.findMany({
         where: {
           status: 'DONE',
-          createdAt: { gte: dayStart, lt: dayEnd },
+          createdAt: { gte: revenueDayStart, lt: dayEnd },
           OR: [{ companionId }, { coCompanionId: companionId }],
         },
         select: { companionId: true, coCompanionId: true, amount: true, coAmount: true, customFields: true },
@@ -1970,7 +2013,7 @@ export class CompanionsService implements OnModuleInit {
 
   // ── 他一条条业绩记录：看得见、改得动（老板 2026-10-11）──────────────────────
   //
-  // 老板原话：「我要改的是某个陪玩的流水，因为流水会以后差错 我要去修改」，
+  // 老板原话：「我要改的是某个陪玩的业绩，因为业绩会以后差错 我要去修改」，
   // 确认「数字和一条条记录都要能改」。数字（今日业绩 / 累计业绩 / 余额 / 押金）走
   // 上面 `updateFinance` 那几格；这里管的是**他一条条记录**：
   //   · 他打的单：这一单算他多少业绩 —— 可改、可作废（作废 = 不计业绩，能恢复）
@@ -2015,10 +2058,15 @@ export class CompanionsService implements OnModuleInit {
       select: { id: true, monthlyRevenue: true },
     });
     if (!companion) throw new NotFoundException('陪玩不存在');
+    const resetAt = await this.getRevenueResetAt();
 
     const [orders, wallet] = await Promise.all([
       this.prisma.order.findMany({
-        where: { status: 'DONE', OR: [{ companionId }, { coCompanionId: companionId }] },
+        where: {
+          status: 'DONE',
+          ...(resetAt ? { createdAt: { gte: resetAt } } : {}),
+          OR: [{ companionId }, { coCompanionId: companionId }],
+        },
         orderBy: { createdAt: 'desc' },
         take: limit,
         select: {
@@ -2247,3 +2295,4 @@ export class CompanionsService implements OnModuleInit {
     });
   }
 }
+

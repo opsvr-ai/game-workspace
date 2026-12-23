@@ -61,6 +61,22 @@ const ProfilePage: React.FC = () => {
     window.location.reload();
   };
 
+  const handleResetAppPassword = async () => {
+    try {
+      const values = await appPwdForm.validateFields(['newPassword', 'confirmPassword']);
+      setAppPwdLoading(true);
+      await authApi.resetClientAdminPassword(values.newPassword);
+      try { await (window as any).electronAPI?.refreshClientAdminPassword?.(); } catch {}
+      message.success('客户端管理员密码已重设，全店生效');
+      appPwdForm.resetFields();
+    } catch (err: any) {
+      if (err?.errorFields) return;
+      message.error(err?.response?.data?.message || '重设失败');
+    } finally {
+      setAppPwdLoading(false);
+    }
+  };
+
   const handleChangePassword = async () => {
     try {
       const values = await pwdForm.validateFields();
@@ -234,6 +250,7 @@ const ProfilePage: React.FC = () => {
               <Input.Password placeholder="再次输入新密码" />
             </Form.Item>
             <Button type="primary" loading={appPwdLoading} onClick={handleChangeAppPassword}>修改管理员密码</Button>
+            <Button loading={appPwdLoading} onClick={handleResetAppPassword} style={{ marginLeft: 8 }}>旧密码忘了？直接重设</Button>
           </Form>
         </Card>
       )}

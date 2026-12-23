@@ -1,3 +1,4 @@
+import AutoFilterTable from './AutoFilterTable';
 // craftsman-ignore: TS001,TS002
 import React, { useEffect, useState } from 'react';
 import { Table, Typography } from 'antd';
@@ -34,6 +35,10 @@ export interface OrderTableProps {
   hideStudio?: boolean;
   /** 不显示客服渠道（小红书 / 引流账号）—— 派单记录只看谁抢走，敏感来源留在订单管理 */
   hideCustomerSource?: boolean;
+  /** 不显示「客户联系方式」整列（工作微信客户台账里已经有工作微信列，不需要再摊开客户微信/房间码） */
+  hideCustomerContact?: boolean;
+  /** 不显示「派单方式」列（工作微信客户台账里用不上） */
+  hideDispatchType?: boolean;
   /** 这一页特有的说明列（如「退回情况」）。传 null 就不要这一列 */
   noteColumn?: {
     title: string;
@@ -63,12 +68,16 @@ export interface OrderTableProps {
   /** 是否分页渲染（默认开：几百行一次性渲染会把输入框卡住） */
   paginate?: boolean;
   pageSize?: number;
+  /** 搜索词等变化时传进来：自动回到第一页，避免筛选后还停在旧页码导致看着像没搜到 */
+  resetPaginationKey?: string;
 }
 
 const OrderTable: React.FC<OrderTableProps> = ({
   orders,
   hideStudio,
   hideCustomerSource = false,
+  hideCustomerContact = false,
+  hideDispatchType = false,
   noteColumn,
   renderActions,
   loading,
@@ -79,10 +88,17 @@ const OrderTable: React.FC<OrderTableProps> = ({
   rowStyle,
   paginate = true,
   pageSize = 50,
+  resetPaginationKey,
 }) => {
   const user = useAuthStore((s) => s.user);
   const isCompanion = user?.role === 'COMPANION';
   const [inactiveAccounts, setInactiveAccounts] = useState<Set<string>>(new Set());
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(pageSize);
+
+  useEffect(() => {
+    setPage(1);
+  }, [resetPaginationKey]);
 
   useEffect(() => {
     let alive = true;
@@ -102,7 +118,9 @@ const OrderTable: React.FC<OrderTableProps> = ({
     inactiveAccounts,
   }).filter(
     (c) => !(hideStudio && c.key === 'companion')
-      && !(hideCustomerSource && ['customerSource', 'customerSourceAccount'].includes(String(c.key))),
+      && !(hideCustomerSource && ['customerSource', 'customerSourceAccount'].includes(String(c.key)))
+      && !(hideCustomerContact && c.key === 'customerContact')
+      && !(hideDispatchType && c.key === 'dispatchType'),
   );
   // 这一页特有的列（跟进台账的「客服工作微信 / 添加情况 / 最后跟进 / 下次跟进」）插在
   // 订单列之后、「说明」列之前：客户信息那几列和别的页一个字都不差，多的只有自己这几列。
@@ -136,8 +154,8 @@ const OrderTable: React.FC<OrderTableProps> = ({
   const scrollX = columns.reduce((total, c) => total + (Number(c.width) || 0), 0);
 
   return (
-    <Table
-      className="data-table"
+    <AutoFilterTable
+      className="data-table order-table-center"
       rowKey="id"
       columns={columns}
       dataSource={orders}
@@ -146,9 +164,14 @@ const OrderTable: React.FC<OrderTableProps> = ({
       pagination={
         paginate
           ? {
-              pageSize,
+              current: page,
+              pageSize: size,
               showSizeChanger: true,
               pageSizeOptions: ['20', '50', '100', '200'],
+              onChange: (p: number, s: number) => {
+                setPage(p);
+                setSize(s);
+              },
               showTotal: (total) => `共 ${total} 单`,
             }
           : false
@@ -161,7 +184,14 @@ const OrderTable: React.FC<OrderTableProps> = ({
         if (!onRowClick && !extra) return {};
         return {
           style: { ...(onRowClick ? { cursor: 'pointer' as const } : {}), ...(extra || {}) },
-          ...(onRowClick ? { onClick: () => onRowClick(record) } : {}),
+          ...(onRowClick ? {
+            onClick: (e: React.MouseEvent<HTMLElement>) => {
+              const t = e.target as HTMLElement;
+              // 点操作按钮 / 下拉 / 输入框不触发整行编辑
+              if (t.closest('button,a,input,textarea,select,.ant-select,.ant-dropdown,.ant-popover,.ant-table-filter-trigger,.ant-checkbox-wrapper,.ant-switch')) return;
+              onRowClick(record);
+            },
+          } : {}),
         };
       }}
     />
@@ -174,3 +204,4 @@ export const noteSub: React.CSSProperties = { fontSize: 11, color: TEXT.tertiary
 export const NOTE_SEP = ' · ';
 
 export default OrderTable;
+

@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   Table,
@@ -343,7 +344,7 @@ const StudiosPage: React.FC = () => {
       )}
 
       {/* Single unified table: pending applications + approved studios */}
-      <Table
+      <AutoFilterTable
         scroll={{ x: 1180 }}
         dataSource={[
           ...pendingUsers.map((u: any) => ({ ...u, _type: 'pending' })),
@@ -643,3 +644,4 @@ const StudiosPage: React.FC = () => {
 };
 
 export default StudiosPage;
+

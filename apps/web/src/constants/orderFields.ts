@@ -185,6 +185,9 @@ export const isOrderStuck = (o: any): boolean => {
 
 export const orderStatusLabel = (o: any): string => {
   if (isOrderStuck(o)) return '无人接';
+  // 管理端直添客户：只是把客户加到工作微信，没进抢单池，也没派给任何陪玩。
+  // 不能再显示成「待派单」——老板 2026-10-31：「本来就没派出去，怎么还显示在派单池 / 未接单」。
+  if (o?.customFields?.directAdd === true && !o?.companionId) return '已加微信';
   return orderStatusConfig[o?.status]?.label || o?.status || '-';
 };
 

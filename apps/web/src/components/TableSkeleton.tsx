@@ -1,3 +1,4 @@
+import AutoFilterTable from './AutoFilterTable';
 // craftsman-ignore: TS002
 import React, { memo } from 'react';
 import { Skeleton, Card } from 'antd';
@@ -49,3 +50,4 @@ const TableSkeleton: React.FC<TableSkeletonProps> = ({ columns = 4, rows = 5 }) 
 );
 
 export default memo(TableSkeleton);
+

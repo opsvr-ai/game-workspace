@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Card, DatePicker, Form, Input, InputNumber, Select, Space, Table, Typography } from 'antd';
@@ -348,7 +349,7 @@ const PayrollPage: React.FC = () => {
           <Input value={month} onChange={(e) => setMonth(e.target.value)} style={{ width: 140 }} placeholder="YYYY-MM" />
           <Button type="primary" onClick={generate} loading={loading}>生成本月工资</Button>
         </div>
-        <Table
+        <AutoFilterTable
           rowKey="id"
           loading={loading}
           dataSource={records}
@@ -372,3 +373,4 @@ const PayrollPage: React.FC = () => {
 };
 
 export default PayrollPage;
+

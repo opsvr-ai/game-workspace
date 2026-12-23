@@ -1,3 +1,4 @@
+import AutoFilterTable from '../components/AutoFilterTable';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert, Button, Card, Col, Divider, Empty, Input, List, Modal, Progress, Row, Select, Space, Table, Tag, Typography,
@@ -584,7 +585,7 @@ const ContentCheckPage: React.FC = () => {
               }
               style={{ marginBottom: 12 }}
             />
-            <Table
+            <AutoFilterTable
               rowKey="index"
               size="small"
               columns={planTableColumns}
@@ -623,3 +624,4 @@ const ContentCheckPage: React.FC = () => {
 };
 
 export default ContentCheckPage;
+

@@ -81,7 +81,7 @@ interface UseSocketOptions {
   /** 店长把接单方报的「不成功」打回重写（老板 2026-10-06） */
   onOrderOutcomeRejected?: (data: any) => void;
   /**
-   * 通用「审核 / 交互」提醒（老板 2026-10-04）——报账 / 支取 / 战绩图 / 客户删除申请 /
+   * 通用「审核 / 交互」提醒（老板 2026-10-04）——业绩 / 支取 / 战绩图 / 客户删除申请 /
    * 封存解封 / 桥接申请 / 注册审核，提交方和审核方都要能实时收到提示。
    * payload.audience: 'MGMT' 只发给管理端，'COMPANION' 只发给陪玩本人。
    */
@@ -559,6 +559,10 @@ export function useSocket(opts: UseSocketOptions = {}) {
       ['order:service_handoff', (data: any) => optsRef.current.onServiceHandoff?.(data)],
       ['order:segment_finished', (data: any) => optsRef.current.onSegmentFinished?.(data)],
       ['service:duration_reminder', (data: any) => optsRef.current.onServiceDurationReminder?.(data)],
+      ['service:overtime_capture', () => {
+        // 到点后多打了 10 分钟：服务端让客户端立刻补拍一张，管理端重点核查。
+        try { (window as any).electronAPI?.sessionCaptureNow?.(); } catch { /* ignore */ }
+      }],
       ['service:auto_ended', (data: any) => optsRef.current.onServiceAutoEnded?.(data)],
       ['order:contact_reminder', (data: any) => optsRef.current.onOrderContactReminder?.(data)],
       ['order:contact_reminder_admin', (data: any) => optsRef.current.onOrderContactReminderAdmin?.(data)],

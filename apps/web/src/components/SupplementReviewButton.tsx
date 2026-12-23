@@ -1,3 +1,4 @@
+import AutoFilterTable from './AutoFilterTable';
 // craftsman-ignore: TS001,TS002
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -375,7 +376,7 @@ const SupplementReviewButton: React.FC = () => {
           ]}
           style={{ marginBottom: 10 }}
         />
-        <Table
+        <AutoFilterTable
           rowKey="id"
           size="small"
           loading={loading}
@@ -404,3 +405,4 @@ const SupplementReviewButton: React.FC = () => {
 };
 
 export default SupplementReviewButton;
+

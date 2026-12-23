@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   Table,
@@ -208,7 +209,7 @@ const AuthorizationsPage: React.FC = () => {
         </div>
       )}
 
-      <Table
+      <AutoFilterTable
         columns={columns}
         dataSource={filteredEmployees}
         rowKey="id"
@@ -225,3 +226,4 @@ const AuthorizationsPage: React.FC = () => {
 };
 
 export default AuthorizationsPage;
+

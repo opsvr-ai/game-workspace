@@ -41,6 +41,13 @@ export class CompanionRevenueService {
     });
 
     const companionIds = companions.map((c) => c.id);
+    // 「全部业绩清零、之后手动补」：旧订单保留做接单记录，但不再计入新的业绩榜。
+    const resetRow = await this.prisma.systemConfig
+      .findUnique({ where: { key: 'revenue.reset_at' } })
+      .catch(() => null);
+    const resetRaw: any = (resetRow?.value as any)?.at ?? resetRow?.value;
+    const resetMs = resetRaw ? new Date(resetRaw).getTime() : 0;
+    const revenueResetAt = Number.isFinite(resetMs) && resetMs > 0 ? new Date(resetMs) : null;
 
     // 业绩口径（老板 2026-10-07「口径 A：谁的钱算谁的」）：
     //   主陪伴 = 他当主陪的「主陪金额」；搭档份 = 他当搭档的「搭档金额」都要算进他自己头上。
@@ -50,7 +57,10 @@ export class CompanionRevenueService {
       companionIds.length > 0
         ? await this.prisma.order.groupBy({
             by: ['companionId', 'type'],
-            where: { companionId: { in: companionIds }, status: 'DONE' },
+            where: {
+              companionId: { in: companionIds }, status: 'DONE',
+              ...(revenueResetAt ? { createdAt: { gte: revenueResetAt } } : {}),
+            },
             _sum: { amount: true },
             _count: { id: true },
           })
@@ -59,7 +69,10 @@ export class CompanionRevenueService {
       companionIds.length > 0
         ? await this.prisma.order.groupBy({
             by: ['coCompanionId', 'type'],
-            where: { coCompanionId: { in: companionIds }, status: 'DONE' },
+            where: {
+              coCompanionId: { in: companionIds }, status: 'DONE',
+              ...(revenueResetAt ? { createdAt: { gte: revenueResetAt } } : {}),
+            },
             _sum: { coAmount: true },
             _count: { id: true },
           })

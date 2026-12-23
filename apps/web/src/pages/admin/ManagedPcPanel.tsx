@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Button, Space, Table, Typography, Tag, Modal, Form, Input, Switch, Popconfirm,
@@ -233,7 +234,7 @@ const ManagedPcPanel: React.FC = () => {
           </Space>
         </div>
       )}
-      <Table
+      <AutoFilterTable
         scroll={{ x: 1280 }}
         rowKey="id"
         rowSelection={{ selectedRowKeys, onChange: (keys) => setSelectedRowKeys(keys as string[]) }}
@@ -270,3 +271,4 @@ const ManagedPcPanel: React.FC = () => {
 };
 
 export default ManagedPcPanel;
+

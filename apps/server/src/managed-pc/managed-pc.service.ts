@@ -192,7 +192,25 @@ export class ManagedPcService {
     let mac = storedMac || this.resolveMacFromHostArp(ip);
     if (!mac) throw new Error('未找到该电脑的 MAC 地址，请在电脑管理里手动填写或让电脑开机一次');
     mac = mac.toLowerCase();
-    // 云服务器不在内网，通过局域网中继服务器发送 WOL 广播魔术包
+    // 优先走 E 盘中继（这台电脑通过反向隧道暴露在服务器 127.0.0.1:17890）。
+    // 中继只做一件事：在它的局域网里发 WOL 魔术包；不在同一广播域时仍需另一台中继。
+    const relayUrl = process.env.CHUNLV_WOL_RELAY_URL || 'http://127.0.0.1:17890';
+    try {
+      await execFileAsync(
+        'curl',
+        [
+          '-fsS', '-m', '20', '-X', 'POST', `${relayUrl}/wake`,
+          '-H', 'Content-Type: application/json',
+          '--data-binary',
+          JSON.stringify({ mac, broadcast: '192.168.0.255,192.168.1.255,255.255.255.255' }),
+        ],
+        { timeout: 25000 },
+      );
+      return;
+    } catch (relayErr: any) {
+      this.logger.warn('E 盘中继不可用，回退旧中继', { error: relayErr?.message || relayErr });
+    }
+    // 旧方案：云服务器 SSH 到局域网中继服务器发送 WOL 广播魔术包
     await execFileAsync(
       'ssh',
       [

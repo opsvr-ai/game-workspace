@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 import React, { useState, useEffect, useCallback } from 'react';
 import { Card, Table, Button, Space, Typography, DatePicker, Tag, Row, Col } from 'antd';
@@ -55,7 +56,7 @@ const ReconciliationPage: React.FC = () => {
       </Row>
 
       <Card size="small" title={`${day.format('YYYY-MM-DD')} 营业日对账`}>
-        <Table
+        <AutoFilterTable
           rowKey="companionId"
           size="small"
           loading={loading}
@@ -83,7 +84,7 @@ const ReconciliationPage: React.FC = () => {
             dataIndex="flagged"
             render={(v: boolean) => (v ? <Tag color="red">差额未补齐</Tag> : <Tag color="green">一致</Tag>)}
           />
-        </Table>
+        </AutoFilterTable>
         <Text type="secondary" style={{ display: 'block', marginTop: 12 }}>
           📌 营业日以 12:00 为界：当日 12:00 至次日 12:00 计入当日；到账以扫入绑定员工收款码为准，未扫入不计业绩。
         </Text>
@@ -93,3 +94,5 @@ const ReconciliationPage: React.FC = () => {
 };
 
 export default ReconciliationPage;
+
+

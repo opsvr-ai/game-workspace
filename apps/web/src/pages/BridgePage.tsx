@@ -1,3 +1,4 @@
+import AutoFilterTable from '../components/AutoFilterTable';
 // craftsman-ignore: TS002
 import React, { useState, useEffect, useCallback } from 'react';
 import { Card, Table, Button, Tag, Tabs, Modal, Select, Space, Typography, Checkbox } from 'antd';
@@ -257,12 +258,12 @@ export default function BridgePage() {
           {
             key: 'active',
             label: `活跃桥接 (${bridges.active.length})`,
-            children: <Table rowKey="id" columns={activeColumns} dataSource={bridges.active} loading={loading} />,
+            children: <AutoFilterTable rowKey="id" columns={activeColumns} dataSource={bridges.active} loading={loading} />,
           },
           {
             key: 'pending',
             label: `待处理 (${bridges.pending.length})`,
-            children: <Table rowKey="id" columns={pendingColumns} dataSource={bridges.pending} loading={loading} />,
+            children: <AutoFilterTable rowKey="id" columns={pendingColumns} dataSource={bridges.pending} loading={loading} />,
           },
           {
             key: 'settlement',
@@ -332,3 +333,4 @@ export default function BridgePage() {
     </div>
   );
 }
+

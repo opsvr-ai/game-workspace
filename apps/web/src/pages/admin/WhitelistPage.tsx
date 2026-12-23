@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 import React, { useState, useEffect, useCallback, createElement } from 'react';
 import { Table, Button, Space, Modal, Input, Popconfirm, Tag, Typography, Select, Radio } from 'antd';
 import { message } from '../../utils/feedback';
@@ -117,7 +118,7 @@ const WhitelistPage: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
         }
       />
 
-      <Table size="small" columns={columns} dataSource={items} rowKey="id" loading={loading}
+      <AutoFilterTable size="small" columns={columns} dataSource={items} rowKey="id" loading={loading}
         locale={{ emptyText: '暂无白名单条目' }}
         pagination={{ pageSize: 50, showTotal: (t) => `共 ${t} 条` }} />
 
@@ -169,3 +170,4 @@ const WhitelistPage: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
 };
 
 export default WhitelistPage;
+

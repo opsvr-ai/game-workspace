@@ -30,6 +30,7 @@ export const financeApi = {
     saveCsProfile: (data: {
       userId: string;
       poolScope?: string;
+      csGroup?: string;
       baseSalaryYuan?: number | null;
       commissionConfig?: Record<string, number | string> | null;
     }) => http.put('/finance/commission/cs-profiles', data),

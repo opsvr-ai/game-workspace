@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 import React, { useState, useEffect, useCallback } from 'react';
 import { Card, Table, Button, Space, Typography, Modal, Form, Input, InputNumber, Select, Switch, Tag } from 'antd';
@@ -119,7 +120,7 @@ const PriceRulesPage: React.FC = () => {
       />
 
       <Card size="small" title="内置默认规则（仅作参考）" style={{ marginBottom: 16 }}>
-        <Table
+        <AutoFilterTable
           rowKey="mode"
           size="small"
           pagination={false}
@@ -130,11 +131,11 @@ const PriceRulesPage: React.FC = () => {
           <Table.Column title="首单底价（元/时/人）" dataIndex="firstFloor" />
           <Table.Column title="续单下限（元/时/人）" dataIndex="renewFloor" />
           <Table.Column title="续单上限（元/时/人）" dataIndex="renewMax" />
-        </Table>
+        </AutoFilterTable>
       </Card>
 
       <Card size="small" title="工作室自定义规则">
-        <Table
+        <AutoFilterTable
           rowKey="id"
           size="small"
           loading={loading}
@@ -178,7 +179,7 @@ const PriceRulesPage: React.FC = () => {
               )}
             />
           )}
-        </Table>
+        </AutoFilterTable>
         <Text type="secondary" style={{ display: 'block', marginTop: 12 }}>
           📌 规则匹配优先级：工作室自定义规则 &gt; 内置默认规则；首单不得低于底价，续单/复购不得低于续单下限。
         </Text>
@@ -221,3 +222,5 @@ const PriceRulesPage: React.FC = () => {
 };
 
 export default PriceRulesPage;
+
+

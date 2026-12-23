@@ -335,7 +335,7 @@ const CompanionsPage: React.FC = () => {
    * 客服 / 陪玩看不到 —— 后端 `PUT /companions/:id/finance` 同样只放行 店长 + 老板。
    *
    * 「业绩」= 列表里的「业绩」列 = 财务弹窗里的「总业绩」= `Companion.monthlyRevenue`。
-   * 老板 2026-10-10 统一口径：全站只叫「业绩」，不再有「月收入 / 流水 / 总流水」几种叫法。
+   * 老板 2026-10-10 统一口径：全站只叫「业绩」，不再有「月收入 / 业绩 / 总业绩」几种叫法。
    */
   const openFinance = (record: Personnel) => {
     setFinanceCompanion(record);

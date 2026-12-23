@@ -182,7 +182,7 @@ export class CustomerTrackingService {
         orders: {
           orderBy: { createdAt: 'asc' },
           include: {
-            companion: { include: { user: { select: { username: true, displayName: true } } } },
+            companion: { include: { user: { select: { username: true, displayName: true, resignedAt: true } } } },
             csUser: { select: { username: true, displayName: true } },
             sessions: { orderBy: { seq: 'asc' }, include: { companion: { include: { user: { select: { username: true } } } } } },
             moneyFlows: { orderBy: { createdAt: 'asc' } },
@@ -193,6 +193,13 @@ export class CustomerTrackingService {
       },
     });
     if (!customer) throw new NotFoundException('客户不存在');
+    const orderIds = customer.orders.map((o) => o.id);
+    const supplementRows = orderIds.length
+      ? await this.prisma.supplementRequest.findMany({
+          where: { orderId: { in: orderIds } },
+          orderBy: { createdAt: 'asc' },
+        })
+      : [];
 
     const events: Array<{ at: string; type: string; label: string; detail?: string }> = [];
     const push = (at: Date | string | null | undefined, type: string, label: string, detail?: string) => {
@@ -210,6 +217,16 @@ export class CustomerTrackingService {
 
     for (const o of customer.orders) {
       const cf = (o.customFields as any) || {};
+      const csName = o.csUser?.displayName || o.csUser?.username || '';
+      push(
+        o.createdAt,
+        cf.directAdd === true ? '客户录入工作微信' : '订单发布',
+        [csName, cf.csWorkWechatName ? `工作微信 ${cf.csWorkWechatName}` : ''].filter(Boolean).join(' · '),
+      );
+      if (cf.csContactAt) {
+        const contactMap: Record<string, string> = { added: '添加成功', failed: '添加失败', pending: '待添加', dispatched: '已派单' };
+        push(cf.csContactAt, contactMap[String(o.contactStatus)] || '记录添加情况', '');
+      }
       for (const d of cf.dispatchHistory || []) {
         push(d.at, d.action === 'REDISPATCH' ? 'REDISPATCH' : 'DISPATCH', d.action === 'REDISPATCH' ? '重新派单' : '派单', `${o.gameName} · ¥${o.amount}`);
       }
@@ -232,6 +249,15 @@ export class CustomerTrackingService {
       for (const mf of o.moneyFlows) {
         push(mf.createdAt, 'MONEY', mf.direction === 'IN' ? '资金转入' : '资金转出', `¥${mf.amount} · ${mf.counterpart || ''}`);
       }
+    }
+
+    for (const s of supplementRows) {
+      const kind = s.type === 'REFUND' ? '退单申请' : '补单申请';
+      const statusLabel: Record<string, string> = { PENDING: '待审核', APPROVED: '已通过', REJECTED: '已驳回' };
+      push(s.createdAt, s.type === 'REFUND' ? 'REFUND' : 'SUPPLEMENT', `${kind} · ${statusLabel[s.status] || s.status}`, s.reason || '');
+    }
+    for (const o of customer.orders) {
+      if (o.refundedAt) push(o.refundedAt, 'REFUND', '退单', o.refundReason || '');
     }
 
     for (const c of customer.contacts) {

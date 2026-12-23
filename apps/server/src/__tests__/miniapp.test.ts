@@ -230,7 +230,7 @@ describe('小程序 · 订单', () => {
 
   beforeEach(() => {
     prisma = createFakePrisma({ products: [seedProduct()], skus: [seedSku()] });
-    service = new MiniOrderService(prisma, { push: vi.fn(async () => null), sync: vi.fn(async () => undefined) } as any);
+    service = new MiniOrderService(prisma, { push: vi.fn(async () => null), sync: vi.fn(async () => undefined) } as any, { calcAndValidate: vi.fn(), markUsed: vi.fn(), restore: vi.fn() } as any);
   });
 
   afterEach(() => {

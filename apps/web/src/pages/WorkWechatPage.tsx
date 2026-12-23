@@ -1,3 +1,4 @@
+import AutoFilterTable from '../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -304,7 +305,7 @@ const WorkWechatPage: React.FC = () => {
           </div>
         )}
 
-        <Table
+        <AutoFilterTable
           scroll={{ x: 770 }}
           dataSource={tableRows}
           rowKey={(r: any) => r._rowKey}
@@ -572,3 +573,4 @@ const WorkWechatPage: React.FC = () => {
 };
 
 export default WorkWechatPage;
+

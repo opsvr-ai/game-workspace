@@ -23,12 +23,15 @@ export class ServiceDurationReminderService implements OnModuleInit {
   ) {}
 
   onModuleInit() {
-    setInterval(() => this.tick().catch(() => {}), 30 * 1000);
+    setInterval(() => this.tick().catch(() => {}), 10 * 1000);
     setTimeout(() => this.tick().catch(() => {}), 5 * 1000);
   }
 
   /** 到点之后每隔这么久再提醒一次（直到这段被点「结束服务」） */
   private static readonly REPEAT_MS = 30 * 60 * 1000;
+
+  /** 到点后每超过 10 分钟提醒一次客户端补拍一张，专门抓「到点还多打十几分钟」。 */
+  private readonly overtimeCaptureSent = new Set<string>();
 
   async tick() {
     const now = Date.now();
@@ -58,7 +61,8 @@ export class ServiceDurationReminderService implements OnModuleInit {
         pausedAt: true,
         totalPausedSec: true,
         durationRemindedAt: true,
-        parentOrder: { select: { id: true, gameName: true, studioId: true } },
+        parentOrder: { select: { id: true, orderCode: true, gameName: true, studioId: true } },
+        companion: { select: { user: { select: { displayName: true, username: true } } } },
       },
       take: 500,
     });
@@ -73,15 +77,47 @@ export class ServiceDurationReminderService implements OnModuleInit {
       const dueMs = durationH * 3600 * 1000;
       if (activeMs < dueMs) continue;
       const timing = await getServiceTiming(this.prisma, s.parentOrder.studioId);
+      // 到点后补拍：10 分钟、15 分钟各一次，20 分钟后就会被自动结束，不再发无意义补拍。
+      const overtimeMin = Math.floor((activeMs - dueMs) / 60000);
+      const autoEndMin = Math.max(1, Math.ceil(timing.autoEndMs / 60000));
+      if (overtimeMin >= 10 && overtimeMin < autoEndMin) {
+        const bucket = Math.floor(overtimeMin / 5);
+        const shotKey = `${s.id}:${bucket}`;
+        if (!this.overtimeCaptureSent.has(shotKey)) {
+          this.overtimeCaptureSent.add(shotKey);
+          await this.prisma.orderSession
+            .update({ where: { id: s.id }, data: { overtimeAlertCount: { increment: 1 } } })
+            .catch(() => {});
+          const name = s.companion?.user?.displayName || s.companion?.user?.username || '陪玩';
+          this.wsGateway.notifyManagers(s.parentOrder.studioId, {
+            title: '服务超时未结束',
+            desc: `${name} 在订单 ${s.parentOrder.orderCode || s.parentOrder.id} 已超时 ${overtimeMin} 分钟仍未结束，请核查是否继续打单`,
+            icon: '⚠️',
+            kind: 'anomaly',
+            hrefKey: 'orders',
+            orderId: s.parentOrder.id,
+            companionId: s.companionId || undefined,
+          });
+          for (const id of [s.companionId, s.coCompanionId].filter(Boolean) as string[]) {
+            this.wsGateway.pushToCompanion(id, 'service:overtime_capture', {
+              sessionId: s.id,
+              orderId: s.parentOrder.id,
+              overtimeMin,
+            });
+          }
+        }
+      }
       // 到点 + 店长设置的分钟数，必须结束；基准是实际服务时长，不再依赖上一次提醒是否落库，
       // 服务重启/漏 tick 也不会把自动结束无限往后拖。
-      if (activeMs - dueMs >= timing.autoEndMs) {
-        await this.autoEnd(s.id, timing.bufferMs);
+      const lastAt = s.durationRemindedAt ? new Date(s.durationRemindedAt).getTime() : 0;
+      // 提醒过一次、还没到下一次间隔 → 跳过（不然每 10 秒 tick 一次会刷屏）。
+      // 但如果已经超过自动结束时间，不能因为“刚提醒过”把自动结束也一起跳过。
+      if (lastAt && now - lastAt < ServiceDurationReminderService.REPEAT_MS) {
+        if (activeMs - dueMs >= timing.autoEndMs) {
+          await this.autoEnd(s.id, timing.bufferMs);
+        }
         continue;
       }
-      const lastAt = s.durationRemindedAt ? new Date(s.durationRemindedAt).getTime() : 0;
-      // 提醒过一次、还没到下一次间隔 → 跳过（不然每 30 秒 tick 一次会刷屏）
-      if (lastAt && now - lastAt < ServiceDurationReminderService.REPEAT_MS) continue;
 
       const overdueMin = Math.floor((activeMs - dueMs) / 60000);
       const overdueText = overdueMin >= 60
@@ -108,6 +144,10 @@ export class ServiceDurationReminderService implements OnModuleInit {
       await this.prisma.orderSession
         .update({ where: { id: s.id }, data: { durationRemindedAt: new Date() } })
         .catch(() => {});
+      // 到点后已经超过自动结束时间：先补一次提醒，再结束，避免“到点直接结束、一次提醒都没有”。
+      if (activeMs - dueMs >= timing.autoEndMs) {
+        await this.autoEnd(s.id, timing.bufferMs);
+      }
     }
   }
 
@@ -176,3 +216,4 @@ export class ServiceDurationReminderService implements OnModuleInit {
     }
   }
 }
+

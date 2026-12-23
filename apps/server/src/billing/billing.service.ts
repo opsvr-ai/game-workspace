@@ -168,7 +168,7 @@ export class BillingService {
 
   /**
    * 工作室过滤：老板（OWNER）没有 studioId，看全店 —— 这时不按工作室过滤。
-   * 2026-09-29 修：老板打开「陪玩审核 + 支取」「报账与支取统计」一直报「数据操作失败」，
+   * 2026-09-29 修：老板打开「陪玩审核 + 支取」「业绩与支取统计」一直报「数据操作失败」，
    * 服务端日志是 Prisma 的 Argument studioId must not be null —— 把 null 当条件传下去了。
    * 同文件 getPendingCount() 早就写了 OWNER 不过滤那一套，下面这几处漏了同款判断。
    */
@@ -250,7 +250,7 @@ export class BillingService {
     });
   }
 
-  // 陪玩报账与支取统计：管理端按陪玩汇总，陪玩端看自己的每日明细。只统计已通过业绩。
+  // 陪玩业绩与支取统计：管理端按陪玩汇总，陪玩端看自己的每日明细。只统计已通过业绩。
   async getWalletDaily(studioId: string, month: string, companionId?: string) {
     const [year, mon] = month.split('-').map((n) => Number(n));
     const start = new Date(Date.UTC(year, mon - 1, 1));
@@ -514,8 +514,8 @@ export class BillingService {
       });
       const name = companion?.user?.displayName || companion?.user?.username || companionId;
 
-      // 落成「待办」：报账单上直接写明偏差，相关场次标红，人不在电脑前也跑不掉
-      const warning = `\u26a0\ufe0f 报账偏差：系统预估 \u00a5${roundToJiao(systemRevenue)}，上报 \u00a5${roundToJiao(reportedAmount)}，差额 \u00a5${roundToJiao(diff)}`;
+      // 落成「待办」：业绩单上直接写明偏差，相关场次标红，人不在电脑前也跑不掉
+      const warning = `\u26a0\ufe0f 业绩偏差：系统预估 \u00a5${roundToJiao(systemRevenue)}，上报 \u00a5${roundToJiao(reportedAmount)}，差额 \u00a5${roundToJiao(diff)}`;
       if (opts?.reportId) {
         await this.prisma.expenseReport
           .update({ where: { id: opts.reportId }, data: { reviewNote: warning } })
@@ -535,13 +535,47 @@ export class BillingService {
         reportedAmount: roundToJiao(reportedAmount),
         diff: roundToJiao(diff),
         anomaly: true,
-        message: `⚠️ ${name} 报账异常：系统预估 ¥${roundToJiao(systemRevenue)}，实际 ¥${roundToJiao(reportedAmount)}，差额 ¥${roundToJiao(diff)}（超过阈值 ¥${threshold}）`,
+        message: `⚠️ ${name} 业绩异常：系统预估 ¥${roundToJiao(systemRevenue)}，实际 ¥${roundToJiao(reportedAmount)}，差额 ¥${roundToJiao(diff)}（超过阈值 ¥${threshold}）`,
         timestamp: new Date().toISOString(),
       });
     }
   }
 
-  /** 把每单实际报账金额回写到客户身上，累计客户实际消费（可重复上报，按差值修正，不重复累计）。 */
+  /** 把每单实际业绩金额回写到客户身上，累计客户实际消费（可重复上报，按差值修正，不重复累计）。 */
+  async enrichReportItems(
+    companionId: string,
+    items: Array<{ orderId: string; sessionId?: string; amount: number; [k: string]: any }>,
+  ) {
+    const ids = items.map((i) => i.sessionId).filter((x): x is string => !!x);
+    const sessions = ids.length
+      ? await this.prisma.orderSession.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, companionId: true, coCompanionId: true, amount: true, coAmount: true },
+        })
+      : [];
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    return items.map((item) => {
+      const s = item.sessionId ? byId.get(item.sessionId) : null;
+      if (!s) return { ...item, systemAmount: null, diff: null, anomaly: true, anomalyReason: '找不到对应服务会话' };
+      const expected = s.companionId === companionId ? Number(s.amount || 0) : Number(s.coAmount || 0);
+      const actual = Number(item.amount) || 0;
+      const diff = Math.round((actual - expected) * 100) / 100;
+      return {
+        ...item,
+        systemAmount: expected,
+        diff,
+        anomaly: Math.abs(diff) > 0.01,
+        anomalyReason: Math.abs(diff) > 0.01 ? `应报 ¥${expected}，实报 ¥${actual}` : '',
+      };
+    });
+  }
+
+  async markReportAnomalySessions(items: Array<{ sessionId?: string; anomaly?: boolean }>) {
+    const ids = items.filter((i) => i.anomaly && i.sessionId).map((i) => i.sessionId!) as string[];
+    if (!ids.length) return;
+    await this.prisma.orderSession.updateMany({ where: { id: { in: ids } }, data: { flagged: 'red' } }).catch(() => {});
+  }
+
   async applyCustomerActualSpent(items: Array<{ orderId: string; amount: number }>) {
     const byOrder = new Map<string, number>();
     for (const item of items) {

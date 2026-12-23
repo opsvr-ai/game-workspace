@@ -126,3 +126,14 @@ body {
 #root {
   min-height: 100vh;
 }
+
+/* 2026-10-30: 全站表头标签统一居中 */
+.ant-table-wrapper .ant-table-thead > tr > th { text-align: center !important; }
+.ant-table-wrapper .ant-table-thead > tr > th .ant-table-column-title { display: inline-flex; align-items: center; justify-content: center; }
+
+/* 线下转桥接 / 线上统计：一行显示，压缩行高 */
+.escalated-compact .ant-table-tbody > tr > td { padding: 1px 2px !important; font-size: 10px; text-align: center !important; vertical-align: middle !important; line-height: 1.15 !important; }
+.escalated-compact .ant-table-thead > tr > th { padding: 1px 2px !important; font-size: 10px; white-space: nowrap; text-align: center !important; vertical-align: middle !important; line-height: 1.15 !important; }
+.escalated-compact .ant-table-tbody > tr > td > div { text-align: center !important; }
+.escalated-compact .ant-table-tbody > tr > td .ant-tag { margin-inline-end: 2px; }
+

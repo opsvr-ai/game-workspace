@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 import React, { useEffect, useMemo, useState } from 'react';
 import { Card, Row, Col, Spin, Typography, Table, Input, DatePicker, Tag, Image, List, Space, Calendar, Select } from 'antd';
@@ -37,14 +38,14 @@ const CompanionWalletCalendarPage: React.FC = () => {
   const [data, setData] = useState<any>({});
   const [loading, setLoading] = useState(false);
   const [keyword, setKeyword] = useState('');
-  // 管理端：每个陪玩的报账微信码（点开就能扫）——老板 2026-09-29
+  // 管理端：每个陪玩的业绩微信码（点开就能扫）——老板 2026-09-29
   const [qrMap, setQrMap] = useState<Record<string, any>>({});
   // 真正按天看的日历：管理端先选一个陪玩，陪玩端默认自己
   const [calendar, setCalendar] = useState<any>({});
   const [selectedCompanionId, setSelectedCompanionId] = useState<string | undefined>();
   const [selectedDay, setSelectedDay] = useState<string>('');
 
-  // 陪玩端：自己的钱包 + 报账/支取
+  // 陪玩端：自己的钱包 + 业绩/支取
   const [wallet, setWallet] = useState<any>({});
   const [reports, setReports] = useState<any[]>([]);
 
@@ -135,7 +136,7 @@ const CompanionWalletCalendarPage: React.FC = () => {
   const calendarNode = (
     <Card
       size="small"
-      title={isCompanion ? '我的报账 / 支取日历' : '陪玩报账 / 支取日历'}
+      title={isCompanion ? '我的业绩 / 支取日历' : '陪玩业绩 / 支取日历'}
       extra={
         !isCompanion ? (
           <Select
@@ -189,14 +190,14 @@ const CompanionWalletCalendarPage: React.FC = () => {
               <Text>净额 ¥{money(selectedDaily.net)}</Text>
             </Space>
           ) : (
-            <Text type="secondary" style={{ marginLeft: 12 }}>当天没有已通过的报账 / 支取</Text>
+            <Text type="secondary" style={{ marginLeft: 12 }}>当天没有已通过的业绩 / 支取</Text>
           )}
         </div>
       ) : null}
     </Card>
   );
 
-  // 陪玩端：每天的报账（上报今日业绩）
+  // 陪玩端：每天的业绩（上报今日业绩）
   const dailyReports = useMemo(
     () =>
       reports
@@ -233,7 +234,7 @@ const CompanionWalletCalendarPage: React.FC = () => {
   if (isCompanion) {
     return (
       <div>
-        <PageHeader title="💰 我的报账与支取" subtitle="业绩、押金、每天的报账与支取明细" />
+        <PageHeader title="💰 我的业绩与支取" subtitle="业绩、押金、每天的业绩与支取明细" />
 
         {calendarNode}
 
@@ -248,13 +249,13 @@ const CompanionWalletCalendarPage: React.FC = () => {
 
         <Card
           size="small"
-          title="每天的报账"
+          title="每天的业绩"
           extra={<Text type="secondary">可支取 ¥{money(wallet.withdrawable || 0)}</Text>}
           style={{ marginBottom: 16 }}
         >
           <List
             dataSource={dailyReports}
-            locale={{ emptyText: <EmptyState description="暂无报账记录" /> }}
+            locale={{ emptyText: <EmptyState description="暂无业绩记录" /> }}
             renderItem={(r: any) => {
               const shots = reportScreenshots(r);
               return (
@@ -313,7 +314,7 @@ const CompanionWalletCalendarPage: React.FC = () => {
   return (
     <div>
       <PageHeader
-        title="陪玩报账与支取日历"
+        title="陪玩业绩与支取日历"
         subtitle="选一个陪玩，按日历看每天收入 / 支取；下方是按陪玩汇总"
         extra={
           <DatePicker
@@ -353,7 +354,7 @@ const CompanionWalletCalendarPage: React.FC = () => {
             onChange={(e) => setKeyword(e.target.value)}
             style={{ width: 280, marginBottom: 12 }}
           />
-          <Table
+          <AutoFilterTable
             scroll={{ x: 990 }}
             rowKey="companionId"
             size="small"
@@ -386,7 +387,7 @@ const CompanionWalletCalendarPage: React.FC = () => {
               { title: '支取笔数', dataIndex: 'withdrawCount', width: 90, align: 'center' as const },
               { title: '最近一笔', dataIndex: 'lastDate', width: 120, render: (v: string) => v || '-' },
               {
-                title: '报账微信码', width: 110,
+                title: '业绩微信码', width: 110,
                 render: (_: any, r: any) => (
                   <PayoutQrScan
                     url={qrMap[r.companionId]?.payoutQrUrl}
@@ -407,3 +408,4 @@ const CompanionWalletCalendarPage: React.FC = () => {
 };
 
 export default CompanionWalletCalendarPage;
+

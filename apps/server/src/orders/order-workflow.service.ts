@@ -197,6 +197,44 @@ export class OrderWorkflowService {
     if (!grabbedOrder) throw new NotFoundException('订单不存在');
     this.wsGateway.broadcastToBridgedStudios(grabbedOrder.studioId, 'order:pool_updated', grabbedOrder);
 
+    // 同一客户、同一游戏/类型，之前重复发出来的未接单，抢到一单后自动作废。
+    // 2026-11-17 老板截图：2724 已被抢，2722 还挂着「无人接」。
+    try {
+      const duplicatePending = await this.prisma.order.findMany({
+        where: {
+          id: { not: grabbedOrder.id },
+          customerId: grabbedOrder.customerId,
+          gameName: grabbedOrder.gameName,
+          type: grabbedOrder.type,
+          status: 'PENDING',
+          createdAt: { lt: grabbedOrder.createdAt },
+        },
+        select: { id: true, orderCode: true, studioId: true },
+      });
+      if (duplicatePending.length) {
+        await this.prisma.order.updateMany({
+          where: { id: { in: duplicatePending.map((o) => o.id) }, status: 'PENDING' },
+          data: {
+            status: 'CANCELLED',
+            notes: `同客户订单 ${grabbedOrder.orderCode || ''} 已被抢，重复未接单自动作废`,
+          },
+        });
+        for (const dup of duplicatePending) {
+          this.wsGateway.broadcastToBridgedStudios(dup.studioId, 'order:pool_updated', {
+            id: dup.id,
+            orderCode: dup.orderCode,
+            status: 'CANCELLED',
+          });
+        }
+        logger.info('Cancelled duplicate pending orders after grab', {
+          grabbed: grabbedOrder.orderCode,
+          cancelled: duplicatePending.map((o) => o.orderCode),
+        });
+      }
+    } catch (err) {
+      logger.warn('Cancel duplicate pending orders failed', { error: (err as Error).message });
+    }
+
     // Notify the CS who created this order about the grab
     if (grabbedOrder.csUserId) {
       const companionName = grabbedOrder.companion?.user?.username ?? '未知';
@@ -401,6 +439,10 @@ export class OrderWorkflowService {
       if (!visibleIds.includes(order.studioId)) throw new ForbiddenException('无权操作其他工作室的订单');
     }
     this.validateTransition(order, OrderStatus.CANCELLED);
+    // 「撤回」只允许未被抢走的订单；已被陪玩抢走要走转让 / 补单流程，不能直接撤。
+    if (order.status !== 'PENDING' || order.companionId || order.coCompanionId) {
+      throw new ForbiddenException('订单已被抢或已开始，不能撤回；请走转让 / 补单流程');
+    }
     const updated = await this.prisma.order.update({
       where: { id: orderId },
       data: {

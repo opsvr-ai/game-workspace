@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 import React, { useState, useEffect, useCallback } from 'react';
 import { Card, Table, Button, Space, Typography, Tag, Row, Col, Tooltip } from 'antd';
@@ -81,7 +82,7 @@ const RiskWorkbenchPage: React.FC = () => {
           </Text>
         }
       >
-        <Table
+        <AutoFilterTable
           rowKey={(r: any) => `${r.mainCompanionId}|${r.partnerCompanionId}`}
           size="small"
           loading={pairsLoading}
@@ -138,11 +139,11 @@ const RiskWorkbenchPage: React.FC = () => {
             width={140}
             render={(v: string) => (v ? new Date(v).toLocaleString('zh-CN', { hour12: false }) : '-')}
           />
-        </Table>
+        </AutoFilterTable>
       </Card>
 
       <Card size="small" title="重点查看队列">
-        <Table
+        <AutoFilterTable
           rowKey="companionId"
           size="small"
           loading={loading}
@@ -153,7 +154,7 @@ const RiskWorkbenchPage: React.FC = () => {
             expandedRowRender: (record: any) => (
               <div style={{ padding: '4px 12px' }}>
                 {record.customers?.length ? (
-                  <Table
+                  <AutoFilterTable
                     scroll={{ x: 780 }}
                     rowKey="customerId"
                     size="small"
@@ -206,7 +207,7 @@ const RiskWorkbenchPage: React.FC = () => {
               </Tooltip>
             )}
           />
-        </Table>
+        </AutoFilterTable>
         <Text type="secondary" style={{ display: 'block', marginTop: 12 }}>
           📌 评分基于转账与上报差额、单价低于底线（首单 机密 35 / 绝密 45，续单 / 复购 机密 40 / 绝密 60）、周消费/时长腰斩、客户流失风险等信号综合计算，仅作抽查辅助，不自动判定责任。
         </Text>
@@ -216,3 +217,5 @@ const RiskWorkbenchPage: React.FC = () => {
 };
 
 export default RiskWorkbenchPage;
+
+

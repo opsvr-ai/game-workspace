@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 import React, { useState, useEffect, useCallback, createElement, useMemo } from 'react';
 import { Table, Tag, Typography, Select, Button, Space, Tooltip, Card, Row, Col} from 'antd';
 import { message } from '../../utils/feedback';
@@ -112,7 +113,7 @@ const ProcessKillLogPage: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
         </Row>
       )}
 
-      <Table scroll={{ x: 870 }} size="small" columns={columns} dataSource={logs} rowKey="id" loading={loading}
+      <AutoFilterTable scroll={{ x: 870 }} size="small" columns={columns} dataSource={logs} rowKey="id" loading={loading}
         locale={{ emptyText: '暂无杀进程记录' }}
         pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 条` }} />
     </div>
@@ -120,3 +121,4 @@ const ProcessKillLogPage: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
 };
 
 export default ProcessKillLogPage;
+

@@ -28,6 +28,8 @@ import { logger } from '../common/logger';
 import { switchCompanionStatus } from '../common/companion-status-switch';
 import { ChatService } from '../chat/chat.service';
 import { ExcellenceService } from './excellence.service';
+import { CustomerProfitService } from './customer-profit.service';
+import { RecruitmentService } from './recruitment.service';
 import { VoiceTtsService } from './voice-tts.service';
 import { UserRole } from '@chunlv/shared';
 import type { ApiResponse } from '@chunlv/shared';
@@ -45,6 +47,8 @@ export class CompanionsController {
     private readonly restingMonitor: RestingMonitorService,
     private readonly chatService: ChatService,
     private readonly excellence: ExcellenceService,
+    private readonly customerProfit: CustomerProfitService,
+    private readonly recruitment: RecruitmentService,
     private readonly voiceTts: VoiceTtsService,
   ) {}
 
@@ -60,11 +64,13 @@ export class CompanionsController {
     @Req() req: any,
     @Query('includeBridged') includeBridged?: string,
     @Query('includeResigned') includeResigned?: string,
+    @Query('includeOnline') includeOnline?: string,
   ): Promise<ApiResponse<unknown>> {
     const data = await this.companionsService.findAll(
       req.user,
       includeBridged === 'true',
       includeResigned === 'true',
+      includeOnline === 'true',
     );
     return { code: 200, message: 'ok', data };
   }
@@ -99,8 +105,8 @@ export class CompanionsController {
   // 陪玩只看到本店 + 桥接工作室的人，且只有自己那一格显示业绩，别人只给订单信息。
   @Get('companions/live-board')
   @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.CS, UserRole.COMPANION)
-  async liveBoard(@Req() req: any, @Query('days') days?: string): Promise<ApiResponse<unknown>> {
-    const data = await this.companionsService.liveBoard(req.user, Number(days) || 1);
+  async liveBoard(@Req() req: any, @Query('days') days?: string, @Query('scope') scope?: string): Promise<ApiResponse<unknown>> {
+    const data = await this.companionsService.liveBoard(req.user, Number(days) || 1, scope);
     return { code: 200, message: 'ok', data };
   }
 
@@ -253,7 +259,7 @@ export class CompanionsController {
   }
 
   /**
-   * 报账取数：默认当前营业日；传 day=YYYY-MM-DD 取那一天（补报）；
+   * 业绩取数：默认当前营业日；传 day=YYYY-MM-DD 取那一天（补报）；
    * 传 unreported=1 取最近 14 天所有还没报过账的场次。
    */
   @Get('companions/me/reportable-sessions')
@@ -295,6 +301,98 @@ export class CompanionsController {
     return { code: 200, message: 'ok', data: { ...(data as any), scoreDelta } };
   }
 
+  @Get('companions/me/customer-profit')
+  @Roles(UserRole.COMPANION)
+  async getMyCustomerProfit(@Req() req: any): Promise<ApiResponse<unknown>> {
+    try {
+      const companionId = req.user?.companionId
+        || (await this.prisma.companion.findUnique({ where: { userId: req.user.id }, select: { id: true } }))?.id;
+      const data = companionId ? await this.customerProfit.computeOne(companionId) : null;
+      // 被增员人不能知道增员人拿提成，也不能从比例反推；这两个字段只在管理端返回。
+      if (data) {
+        delete (data as any).referralBonusPct;
+        delete (data as any).studioShareRate;
+      }
+      return { code: 200, message: 'ok', data };
+    } catch (e: any) {
+      logger.error('Customer profit compute failed', {
+        companionId: req.user?.companionId,
+        error: e?.message,
+        stack: e?.stack,
+      });
+      throw e;
+    }
+  }
+
+  @Get('companions/recruitments')
+  @Roles(UserRole.OWNER, UserRole.ADMIN)
+  async listRecruitments(@Req() req: any): Promise<ApiResponse<unknown>> {
+    const studioId = await this.sid(req);
+    return { code: 200, message: 'ok', data: await this.recruitment.list(studioId) };
+  }
+
+  @Post('companions/recruitments')
+  @Roles(UserRole.OWNER, UserRole.ADMIN)
+  async createRecruitment(@Req() req: any, @Body() body: any): Promise<ApiResponse<unknown>> {
+    const studioId = await this.sid(req);
+    return { code: 201, message: '增员关系已保存', data: await this.recruitment.create(studioId, req.user?.id, body) };
+  }
+
+  @Delete('companions/recruitments/:id')
+  @Roles(UserRole.OWNER, UserRole.ADMIN)
+  async deleteRecruitment(@Req() req: any, @Param('id') id: string): Promise<ApiResponse<unknown>> {
+    const studioId = await this.sid(req);
+    return { code: 200, message: '已删除增员关系', data: await this.recruitment.remove(studioId, id) };
+  }
+
+  @Patch('companions/recruitments/:id')
+  @Roles(UserRole.OWNER, UserRole.ADMIN)
+  async updateRecruitment(@Req() req: any, @Param('id') id: string, @Body() body: any): Promise<ApiResponse<unknown>> {
+    const studioId = await this.sid(req);
+    return { code: 200, message: '已修改提成比例', data: await this.recruitment.updateBonus(studioId, id, body?.bonusPct) };
+  }
+
+  @Get('companions/me/referral-bonus')
+  @Roles(UserRole.COMPANION)
+  async myReferralBonus(@Req() req: any, @Query('month') month?: string): Promise<ApiResponse<unknown>> {
+    return { code: 200, message: 'ok', data: await this.recruitment.bonusForCompanion(req.user.companionId, month) };
+  }
+
+  @Get('companions/referral-bonus-overview')
+  @Roles(UserRole.OWNER, UserRole.ADMIN)
+  async referralBonusOverview(@Req() req: any, @Query('month') month?: string): Promise<ApiResponse<unknown>> {
+    const studioId = await this.sid(req);
+    return { code: 200, message: 'ok', data: await this.recruitment.overview(studioId, month) };
+  }
+
+  @Get('companions/customer-profit-ranking')
+  @Roles(UserRole.ADMIN, UserRole.OWNER, UserRole.CS)
+  async getCustomerProfitRanking(@Req() req: any): Promise<ApiResponse<unknown>> {
+    const studioId = await this.sid(req);
+    const companions = await this.prisma.companion.findMany({
+      where: { isResigned: false, studioId },
+      select: { id: true, user: { select: { username: true, displayName: true } } },
+    });
+    const result = await this.customerProfit.computeForCompanions(companions.map((c) => c.id));
+    const rows = companions.map((c) => ({
+      ...(result.get(c.id) || {
+        qualifiedCount: 0, averageScore: 0, baseScore: 0, totalProfitYuan: 0,
+        totalBaselineYuan: 0, orders: 0, profitPerOrderYuan: 0,
+        approvedRevenueYuan: 0, customerCount: 0, perCustomerProfitYuan: 0,
+        systemHours: 0, reportedHours: 0, durationGapHours: 0, timeDeduction: 0,
+        battleBonus: 0, compositeScore: 0, tier: 'LOW', customers: [],
+      }),
+      companionId: c.id,
+      name: c.user?.displayName || c.user?.username || '',
+    })).sort((a, b) =>
+      b.baseScore - a.baseScore
+      || a.customerCount - b.customerCount
+      || b.approvedRevenueYuan - a.approvedRevenueYuan
+      || b.totalProfitYuan - a.totalProfitYuan,
+    );
+    return { code: 200, message: 'ok', data: rows };
+  }
+
   @Get('companions/me/wallet')
   @Roles(UserRole.COMPANION)
   async getWallet(@Req() req: any): Promise<ApiResponse<unknown>> {
@@ -316,7 +414,7 @@ export class CompanionsController {
     @Body() body: { url?: string },
   ): Promise<ApiResponse<unknown>> {
     const data = await this.companionsService.setMyPayoutQr(req.user.companionId, body?.url);
-    return { code: 200, message: '报账微信码已保存', data };
+    return { code: 200, message: '业绩微信码已保存', data };
   }
 
   @Post('companions/me/withdraw')
@@ -406,6 +504,12 @@ export class CompanionsController {
 
   // ── Work WeChat Management (MUST be before :id routes) ──
 
+  @Get('companions/all-work-wechats')
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.CS)
+  async listAllWorkWechats(): Promise<ApiResponse<unknown>> {
+    return { code: 200, message: 'ok', data: await this.companionsService.listAllWorkWechats() };
+  }
+
   @Get('companions/work-wechats')
   @Roles(UserRole.ADMIN, UserRole.OWNER, UserRole.CS, UserRole.COMPANION)
   async listWorkWechats(@Req() req: any): Promise<ApiResponse<unknown>> {
@@ -449,8 +553,8 @@ export class CompanionsController {
   // 名下，只有店长（ADMIN）/ 老板（OWNER）能绑。客服在界面上保留查看，按钮已隐藏。
   @Put('companions/work-wechats/:id/bind-cs')
   @Roles(UserRole.ADMIN, UserRole.OWNER)
-  async bindCsUser(@Param('id') id: string, @Body() dto: { csUserId: string }): Promise<ApiResponse<unknown>> {
-    const data = await this.companionsService.bindCsUser(id, dto.csUserId);
+  async bindCsUser(@Param('id') id: string, @Body() dto: { csUserId: string }, @Req() req: any): Promise<ApiResponse<unknown>> {
+    const data = await this.companionsService.bindCsUser(id, dto.csUserId, req.user);
     return { code: 200, message: 'ok', data };
   }
 
@@ -1053,7 +1157,7 @@ export class CompanionsController {
   }
 
   // ── 他一条条业绩记录：看得见、改得动（老板 2026-10-11，店长 + 老板）────────────
-  // 老板：「我要改的是某个陪玩的流水，因为流水会以后差错 我要去修改」→「都能改」。
+  // 老板：「我要改的是某个陪玩的业绩，因为业绩会以后差错 我要去修改」→「都能改」。
   // 数字走 /finance，这里管一条条记录：他打的单（改业绩 / 作废 / 恢复）+ 钱包记录（改 / 删）。
 
   @Get('companions/:id/money-records')

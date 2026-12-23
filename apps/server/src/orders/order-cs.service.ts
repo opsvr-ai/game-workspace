@@ -244,6 +244,13 @@ export class OrderCsService {
     const orderData: any = {};
     if (has('gameName')) orderData.gameName = dto.gameName;
     if (has('serviceType')) orderData.serviceType = dto.serviceType;
+    if (has('poolScope')) {
+      orderData.poolScope = normalizePoolScope(dto.poolScope) === PoolScope.ONLINE_FIRST
+        ? PoolScope.ONLINE_FIRST
+        : null;
+      // 改了入池方式就重新从“未放给线下”开始计时。
+      orderData.releasedToOfflineAt = null;
+    }
     if (has('duration')) orderData.duration = dto.duration;
     if (has('amount')) orderData.amount = dto.amount;
     if (has('notes')) orderData.notes = dto.notes;
@@ -257,6 +264,7 @@ export class OrderCsService {
       'customerAccountId',
       'customerPlatformAccount',
       'customerWechat',
+      'customerWechatRemark',
       'customerWechatQr',
       'customerRoomCode',
       'customerGameId',
@@ -273,6 +281,9 @@ export class OrderCsService {
       'workWechatName',
       'workWechatId',
       'csWorkWechatName',
+      // 线上俱乐部客服派单后的跟进：接单人可能不在系统里，所以存名字而不是 companionId
+      'externalTakerName',
+      'csFollowNote',
     ];
 
     const cfPatch: any = {};
@@ -519,6 +530,21 @@ export class OrderCsService {
   ) {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order) throw new NotFoundException('订单不存在');
+    // 客服分组：只对线上俱乐部分 A/B 组；线下工作室客服保持原行为。
+    const csUser = await this.prisma.user
+      .findUnique({ where: { id: csUserId }, select: { studio: { select: { type: true } } } })
+      .catch(() => null);
+    if (csUser?.studio?.type === 'RENTAL') {
+      const profile = await this.prisma.csProfile
+        .findUnique({ where: { userId: csUserId }, select: { csGroup: true } })
+        .catch(() => null);
+      if (profile?.csGroup !== 'LEAD' && profile?.csGroup !== 'DISPATCH' && profile?.csGroup !== 'BOTH') {
+        throw new ForbiddenException('账号还未分配客服组，请联系店长设置截流组或派单组');
+      }
+      if (profile?.csGroup === 'LEAD') {
+        throw new ForbiddenException('截流组不能抢派单，请由派单组客服处理');
+      }
+    }
     if (order.status !== 'PENDING' || order.dispatchType !== 'POOL' || order.companionId) {
       throw new ForbiddenException('该订单当前不可认领');
     }

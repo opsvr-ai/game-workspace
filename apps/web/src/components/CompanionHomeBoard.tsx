@@ -1,10 +1,11 @@
 // craftsman-ignore: TS001,TS002,TS003
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, Button, Card, Row, Col, Progress, Tag, Typography, Space, Empty } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { BRAND, TEXT, SEMANTIC, BORDER } from '../styles/tokens';
 import { tierMeta } from '../constants/tiers';
 import StatCard from './StatCard';
+import { companionsApi } from '../api/companions';
 
 const { Text } = Typography;
 
@@ -54,6 +55,10 @@ interface Props {
 
 const CompanionHomeBoard: React.FC<Props> = ({ workbench, excellence, quota, customers, attendance }) => {
   const navigate = useNavigate();
+  const [customerProfit, setCustomerProfit] = useState<any>(null);
+  useEffect(() => {
+    companionsApi.customerProfit().then(({ data }) => setCustomerProfit(data?.data ?? null)).catch(() => {});
+  }, []);
   const w = workbench || {};
   // 本月业绩：只算他自己那份 —— 当主陪拿主陪金额、当搭档拿搭档金额，「搭档（别人）那份」永远不进这个数。
   // 服务端 workbench 直接给总额，这里只显示它。
@@ -65,11 +70,11 @@ const CompanionHomeBoard: React.FC<Props> = ({ workbench, excellence, quota, cus
   // 小字拆分和那句悬停说明整条删掉（口径一个字没变，只是不再写在脸上）。
   const monthRevenue = Number(w?.monthRevenue ?? w?.tierInfo?.monthlyRevenue ?? 0);
   // 段位分 = 四项 KPI（不含战绩图加分）；段位 / 距下一级都看它。
-  const rankScore = Number(excellence?.tierScore ?? excellence?.rankScore ?? 0);
-  const tier = String(excellence?.tier || 'MIDDLE');
+  const rankScore = Number(customerProfit?.baseScore ?? excellence?.tierScore ?? excellence?.rankScore ?? 0);
+  const tier = String(customerProfit?.tier || excellence?.tier || 'MIDDLE');
   const tierInfo = tierMeta(tier);
-  const excellentThreshold = Number(excellence?.excellentThreshold ?? 60);
-  const middleThreshold = Number(excellence?.middleTierThreshold ?? 30);
+  const excellentThreshold = 80;
+  const middleThreshold = 60;
   const nextGapText = !excellence
     ? '评分加载中…'
     : tier === 'TOP'
@@ -94,6 +99,25 @@ const CompanionHomeBoard: React.FC<Props> = ({ workbench, excellence, quota, cus
 
   return (
     <div style={{ marginBottom: 12 }}>
+      {customerProfit && (
+        <Card size="small" style={{ marginBottom: 12 }} title="客户利润评分（近 30 天）">
+          <Space size={18} wrap>
+            <Text strong>近30天新客户：{customerProfit.customerCount ?? 0}</Text>
+            <Text strong>段位分（决定等级）：{customerProfit.baseScore ?? customerProfit.averageScore ?? 0}</Text>
+            <Text>已审核业绩：¥{customerProfit.approvedRevenueYuan ?? 0}</Text>
+            <Text>每客户利润：¥{customerProfit.perCustomerProfitYuan ?? 0}</Text>
+            <Text>战绩图加分：+{customerProfit.battleBonus ?? 0}</Text>
+            <Text strong>综合分（排行榜）：{customerProfit.compositeScore ?? customerProfit.averageScore ?? 0}</Text>
+            <Text>总利润：¥{customerProfit.totalProfitYuan ?? 0}</Text>
+            {Number(customerProfit.timeDeduction || 0) > 0 && (
+              <Text type="danger">时长差 {customerProfit.durationGapHours ?? 0}h 扣 {customerProfit.timeDeduction} 分</Text>
+            )}
+            <Tag color={customerProfit.tier === 'TOP' ? 'green' : customerProfit.tier === 'MIDDLE' ? 'gold' : 'red'}>
+              {customerProfit.tier === 'TOP' ? '上等马' : customerProfit.tier === 'MIDDLE' ? '中等马' : '下等马'}
+            </Tag>
+          </Space>
+        </Card>
+      )}
       {/* 老板 2026-10-05：「给陪玩提示一下，不点结束不会计入影响评分增加，让他们主动点」——
           摆在他每天必看的首页最上面，一句话说清「不点结束 = 这一单不算数」。 */}
       <Alert
@@ -157,6 +181,7 @@ const CompanionHomeBoard: React.FC<Props> = ({ workbench, excellence, quota, cus
                 <Button size="small" type="primary" ghost onClick={() => navigate('/companion/battle-screenshots')}>
                   📸 上传战绩图
                 </Button>
+                <Text type="secondary" style={{ fontSize: 11 }}>被采纳 6 张 = 每天多 1 个抢单名额</Text>
               </Space>
             </div>
           </Card>

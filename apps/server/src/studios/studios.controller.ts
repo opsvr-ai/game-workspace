@@ -13,10 +13,15 @@ import { UpdateStudioDto } from './dto/update-studio.dto';
 import { UserRole } from '@chunlv/shared';
 import type { ApiResponse } from '@chunlv/shared';
 import { randomBytes } from 'crypto';
+import { PrismaService } from '../prisma/prisma.service';
+import { crossStudioIds, isCrossStudioManager } from '../common/cross-studio';
 
 @Controller()
 export class StudiosController {
-  constructor(private readonly studiosService: StudiosService) {}
+  constructor(
+    private readonly studiosService: StudiosService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   @Get('studios')
   @UseGuards(AuthGuard('jwt'), RolesGuard)
@@ -197,10 +202,28 @@ export class StudiosController {
   @UseGuards(AuthGuard('jwt'), RolesGuard)
   @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.CS)
   async getEmployees(@Query('studioId') studioId: string, @Query('studioType') studioType?: string, @Query('role') role?: string, @Req() req?: any): Promise<ApiResponse<unknown>> {
-    // CS/ADMIN can only see their own studio; OWNER can filter by any studio
-    const effectiveStudioId = (req?.user?.role === 'OWNER') ? studioId : (req?.user?.studioId || studioId);
+    // CS/ADMIN 默认只看自己工作室；OWNER 可看任意工作室。
+    // 老板指定的 hanlei1 还能看线上俱乐部，用来把账号归属转给线上客服。
+    let effectiveStudioId: string | undefined;
+    let filterStudioIds: string[] | undefined;
+    if (req?.user?.role === 'OWNER') {
+      effectiveStudioId = studioId;
+    } else if (isCrossStudioManager(req?.user)) {
+      const crossIds = await crossStudioIds(this.prisma, req?.user);
+      if (studioId && crossIds.includes(studioId)) {
+        // 跨店店长看自己店或线上俱乐部时，下拉里都要能同时选到两边客服
+        filterStudioIds = crossIds;
+      } else if (!studioId) {
+        filterStudioIds = crossIds;
+      } else effectiveStudioId = req?.user?.studioId;
+    } else {
+      effectiveStudioId = req?.user?.studioId || studioId;
+    }
     const data = await this.studiosService.getEmployees(effectiveStudioId, studioType, role);
-    return { code: 200, message: 'ok', data };
+    const filtered = filterStudioIds
+      ? (data as any[]).filter((u) => filterStudioIds!.includes(u.studioId))
+      : data;
+    return { code: 200, message: 'ok', data: filtered };
   }
 
   @Post('employees')

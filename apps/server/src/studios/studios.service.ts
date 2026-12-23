@@ -338,7 +338,9 @@ export class StudiosService {
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: userId },
-        data: { resignedAt: new Date(), isAuthorized: false },
+        // 离职时把会话版本 +1：即使客户端当前没连上、没收到 kick，
+        // 它本地留着的旧 token / refreshToken 也会立刻失效，重启后只能回登录页。
+        data: { resignedAt: new Date(), isAuthorized: false, sessionVersion: { increment: 1 } },
       });
       const companionId = user.companion?.id;
       if (!companionId) return;

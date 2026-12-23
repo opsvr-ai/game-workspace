@@ -1019,3 +1019,46 @@ body {
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035);
 }
 
+/* 订单池流转失败：有失败单时标签红字 + 轻微放大缩小，提醒客服/店长别漏看 */
+@keyframes failed-tab-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}
+.failed-tab-pulse {
+  display: inline-block;
+  color: #f5222d !important;
+  animation: failed-tab-pulse 1.2s ease-in-out infinite;
+  transform-origin: left center;
+}
+/* 只让失败条数闪，标题文字保持静止 */
+.failed-count-pulse {
+  display: inline-block;
+  color: #f5222d !important;
+  font-weight: 800;
+  animation: failed-tab-pulse 1.2s ease-in-out infinite;
+  transform-origin: center;
+}
+
+/* 抢单记录 / 工作微信客户等订单表：表头与内容统一居中 */
+.order-table-center .ant-table-thead > tr > th,
+.order-table-center .ant-table-tbody > tr > td {
+  text-align: center !important;
+}
+.order-table-center .ant-table-tbody > tr > td > div {
+  justify-content: center;
+}
+
+/* Electron 客户端：所有表格表头和数据统一居中，避免各页左对齐/居中混在一起 */
+body.electron-table-center .ant-table-thead > tr > th,
+body.electron-table-center .ant-table-tbody > tr > td {
+  text-align: center !important;
+}
+body.electron-table-center .ant-table-tbody > tr > td > div {
+  justify-content: center;
+}
+
+/* 手机号管理：主卡行浅紫底，下面的副卡行缩进显示 */
+.phone-main-row > td {
+  background: #faf9ff !important;
+}
+

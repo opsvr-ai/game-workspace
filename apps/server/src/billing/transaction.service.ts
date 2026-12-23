@@ -42,11 +42,11 @@ export class TransactionService {
       include: { companion: { select: { studioId: true } } },
     });
 
-    if (!tx) throw new NotFoundException('报账记录不存在');
-    if (tx.status !== 'PENDING') throw new ForbiddenException('该报账已处理');
+    if (!tx) throw new NotFoundException('业绩记录不存在');
+    if (tx.status !== 'PENDING') throw new ForbiddenException('该业绩已处理');
     // Studio isolation: non-OWNER can only review own studio's transactions
     if (reviewerRole !== 'OWNER' && reviewerStudioId && tx.companion?.studioId !== reviewerStudioId) {
-      throw new ForbiddenException('无权审核其他工作室的报账');
+      throw new ForbiddenException('无权审核其他工作室的业绩');
     }
 
     // Revenue already recorded in OrderWorkflowService.complete() (C2 fix — unified entry point)
@@ -64,10 +64,10 @@ export class TransactionService {
       include: { companion: { select: { studioId: true } } },
     });
 
-    if (!tx) throw new NotFoundException('报账记录不存在');
-    if (tx.status !== 'PENDING') throw new ForbiddenException('该报账已处理');
+    if (!tx) throw new NotFoundException('业绩记录不存在');
+    if (tx.status !== 'PENDING') throw new ForbiddenException('该业绩已处理');
     if (reviewerRole !== 'OWNER' && reviewerStudioId && tx.companion?.studioId !== reviewerStudioId) {
-      throw new ForbiddenException('无权审核其他工作室的报账');
+      throw new ForbiddenException('无权审核其他工作室的业绩');
     }
 
     return this.prisma.transaction.update({
@@ -120,10 +120,10 @@ export class TransactionService {
       include: { companion: { select: { studioId: true } } },
     });
 
-    if (!tx) throw new NotFoundException('报账记录不存在');
-    if (tx.status !== 'PENDING') throw new ForbiddenException('该报账已处理');
+    if (!tx) throw new NotFoundException('业绩记录不存在');
+    if (tx.status !== 'PENDING') throw new ForbiddenException('该业绩已处理');
     if (reviewerRole !== 'OWNER' && reviewerStudioId && tx.companion?.studioId !== reviewerStudioId) {
-      throw new ForbiddenException('无权审核其他工作室的报账');
+      throw new ForbiddenException('无权审核其他工作室的业绩');
     }
     if (!Number.isFinite(amount) || amount <= 0) throw new ForbiddenException('调整金额无效');
     if (Math.abs(amount - tx.amount) < 0.01) throw new ForbiddenException('调整金额与原金额一致');
@@ -142,8 +142,8 @@ export class TransactionService {
 
   async acceptProposal(transactionId: string, companionId: string) {
     const tx = await this.prisma.transaction.findUnique({ where: { id: transactionId } });
-    if (!tx) throw new NotFoundException('报账记录不存在');
-    if (tx.companionId !== companionId) throw new ForbiddenException('只能操作自己的报账');
+    if (!tx) throw new NotFoundException('业绩记录不存在');
+    if (tx.companionId !== companionId) throw new ForbiddenException('只能操作自己的业绩');
     if (tx.status !== 'NEGOTIATING' || tx.reviewAmount == null) throw new ForbiddenException('当前无可确认的调整');
 
     return this.prisma.transaction.update({
@@ -158,8 +158,8 @@ export class TransactionService {
 
   async rejectProposal(transactionId: string, companionId: string) {
     const tx = await this.prisma.transaction.findUnique({ where: { id: transactionId } });
-    if (!tx) throw new NotFoundException('报账记录不存在');
-    if (tx.companionId !== companionId) throw new ForbiddenException('只能操作自己的报账');
+    if (!tx) throw new NotFoundException('业绩记录不存在');
+    if (tx.companionId !== companionId) throw new ForbiddenException('只能操作自己的业绩');
     if (tx.status !== 'NEGOTIATING') throw new ForbiddenException('当前无待确认的调整');
 
     return this.prisma.transaction.update({

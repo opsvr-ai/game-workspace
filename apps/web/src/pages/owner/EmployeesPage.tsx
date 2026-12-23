@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import PageHeader from '../../components/PageHeader';
@@ -473,6 +474,15 @@ const EMPLOYEE_TABLE_WIDTH = 120 + 76 + 110 + 96 + 80 + 130 + 76 + 88 + 80 + 96 
               {record.companion.isSeniorStaff ? '取消老员工' : '标记老员工'}
             </Button>
           )}
+          {!record.isAuthorized && (
+            <Button
+              type="link"
+              size="small"
+              onClick={() => { window.location.href = `/admin/review?role=${record.role}`; }}
+            >
+              去审核
+            </Button>
+          )}
           {record.role !== UserRole.OWNER && (
             <>
               {record.resignedAt ? (
@@ -594,7 +604,7 @@ const EMPLOYEE_TABLE_WIDTH = 120 + 76 + 110 + 96 + 80 + 130 + 76 + 88 + 80 + 96 
       {/* 老板 2026-09-28：这张表以前没有定宽、也不能横向滚动，13 列被硬挤进一屏，
           「工作室」「今日接单数量」被压到 20px 宽、字竖着排。现在列宽定死，一屏放不下就左右滚
           （用户名钉左边、操作钉右边），每格仍然是一行。 */}
-      <Table
+      <AutoFilterTable
         className="data-table"
         size="small"
         columns={columns}
@@ -754,3 +764,4 @@ const EMPLOYEE_TABLE_WIDTH = 120 + 76 + 110 + 96 + 80 + 130 + 76 + 88 + 80 + 96 
 };
 
 export default EmployeesPage;
+

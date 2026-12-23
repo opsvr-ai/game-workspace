@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { canSeeCustomerSource } from '../common/order-privacy';
 import { currentBusinessDayRange } from '../common/business-day';
 import { actorOfStudio, actorOfUser, scopeWhere } from '../common/scope';
+import { BridgeService } from '../studios/bridge.service';
 import type { UserRole } from '@chunlv/shared';
 
 export interface CreateCustomerDto {
@@ -44,6 +45,7 @@ interface AuthenticatedUser {
 export class CustomersService {
   constructor(
     private prisma: PrismaService,
+    private readonly bridge?: BridgeService,
   ) {}
 
   async findAll(user: AuthenticatedUser, sortBy?: string, scope?: string) {
@@ -58,8 +60,28 @@ export class CustomersService {
       Object.assign(where, scopeWhere(actorOfUser(user), { ownField: 'companionId' }));
       where.isDeletedByCustomer = false;
     } else if (user.role === 'ADMIN' || user.role === 'CS') {
-      // 统一作用域：店长 / 客服看本店
-      Object.assign(where, scopeWhere(actorOfUser(user)));
+      // 默认只看本店；桥接开通 CUSTOMERS 才放开到桥接店。
+      // 线上俱乐部（RENTAL）不参与客户共享：只允许看自己俱乐部的客户，避免看到线下工作室客户。
+      let visible = user.studioId ? [user.studioId] : [];
+      const studio = user.studioId
+        ? await this.prisma.studio.findUnique({ where: { id: user.studioId }, select: { type: true } })
+        : null;
+      if (user.studioId && this.bridge && studio?.type !== 'RENTAL') {
+        visible = await this.bridge.getVisibleStudioIds(user.studioId, 'CUSTOMERS').catch(() => visible);
+      }
+      where.studioId = visible.length === 1 ? visible[0] : visible.length ? { in: visible } : null;
+      // 线上俱乐部客服按 A/B 组再收一层：
+      // 截流组只看自己录入客户产生的客户档案；派单组 / 待分组不进客户管理。
+      if (studio?.type === 'RENTAL' && user.role === 'CS') {
+        const profile = await this.prisma.csProfile
+          .findUnique({ where: { userId: user.id }, select: { csGroup: true } })
+          .catch(() => null);
+        if (profile?.csGroup === 'LEAD') {
+          where.orders = { some: { csUserId: user.id } };
+        } else if (profile?.csGroup !== 'BOTH') {
+          where.id = '__online_club_cs_customer_denied__';
+        }
+      }
     }
 
     // Sort: totalSpent=消费金额降序, createdAt=创建时间降序, updatedAt=最近更新降序(默认)
@@ -169,7 +191,7 @@ export class CustomersService {
    * 让所有人都能一目了然知道自己的陪玩或者自己的客户到底什么样。」
    *
    * 一张表同时回答三个问题：
-   *  ① 客户什么样 —— 消费金额（口径 = 已完成单 `DONE`，跟盈亏统计 / 报账一致）、
+   *  ① 客户什么样 —— 消费金额（口径 = 已完成单 `DONE`，跟盈亏统计 / 业绩一致）、
    *     已完成单数、累计游戏时长（已完成会话 duration 之和，单位小时）、最近一单、
    *     客户状态、客户存款；
    *  ② 陪玩什么样 —— 这个人现在什么状态（接单中 / 娱乐中 / 空闲 / 休息 / 离线）、
@@ -1836,7 +1858,7 @@ export class CustomersService {
   // 线上出现过同一个微信号建了 2~3 条档案（根因是发单时没带原客户ID，服务端就新插一条，
   // 已于 2026-09-29 修掉，见 CreateOrderModal）。这里做两件事：
   //   ① 把「同一个工作室 + 同一个微信号」的重复组查出来（只读，给界面看）；
-  //   ② 把一条并到另一条 —— 订单 / 跟进 / 存单 / 接触记录 / 轨迹 / 报账单 / 客户资料全部挪过去，
+  //   ② 把一条并到另一条 —— 订单 / 跟进 / 存单 / 接触记录 / 轨迹 / 业绩单 / 客户资料全部挪过去，
   //      标量字段「保留的那条为主、空着的用来源补、金额相加、备注拼接」，最后删掉多余那条。
 
   /** 重复客户档案分组（同一工作室下、微信号相同且非空的档案） */

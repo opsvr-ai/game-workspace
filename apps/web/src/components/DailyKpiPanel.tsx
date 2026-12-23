@@ -1,3 +1,4 @@
+import AutoFilterTable from './AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 /**
  * 每日数据（老板 2026-10-07）：
@@ -523,7 +524,7 @@ const DailyKpiPanel: React.FC<DailyKpiPanelProps> = ({
             </Col>
           </Row>
 
-          <Table
+          <AutoFilterTable
             size="small"
             rowKey="date"
             dataSource={data.rows}
@@ -612,7 +613,7 @@ const DailyKpiPanel: React.FC<DailyKpiPanelProps> = ({
         ) : (
           <>
             <Text strong>这一天的单（{detail.orders.length} 张）</Text>
-            <Table
+            <AutoFilterTable
               size="small"
               rowKey="id"
               style={{ marginTop: 6, marginBottom: 18 }}
@@ -631,7 +632,7 @@ const DailyKpiPanel: React.FC<DailyKpiPanelProps> = ({
                 只加了段、没有新单的客户也在这儿（不再漏掉「同一个单里加打一段」）
               </Text>
             </Space>
-            <Table
+            <AutoFilterTable
               size="small"
               rowKey="customerId"
               style={{ marginTop: 6 }}
@@ -649,3 +650,4 @@ const DailyKpiPanel: React.FC<DailyKpiPanelProps> = ({
 };
 
 export default DailyKpiPanel;
+

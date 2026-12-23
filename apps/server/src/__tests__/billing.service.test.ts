@@ -113,17 +113,17 @@ describe('BillingService', () => {
     });
 
     it('throws NotFoundException for missing transaction', async () => {
-      mockTransactionService.approve.mockRejectedValue(new NotFoundException('报账记录不存在'));
+      mockTransactionService.approve.mockRejectedValue(new NotFoundException('业绩记录不存在'));
 
       await expect(service.approve('nonexistent', 'reviewer-1')).rejects.toThrow(NotFoundException);
-      await expect(service.approve('nonexistent', 'reviewer-1')).rejects.toThrow('报账记录不存在');
+      await expect(service.approve('nonexistent', 'reviewer-1')).rejects.toThrow('业绩记录不存在');
     });
 
     it('throws ForbiddenException for already-approved transaction', async () => {
-      mockTransactionService.approve.mockRejectedValue(new ForbiddenException('该报账已处理'));
+      mockTransactionService.approve.mockRejectedValue(new ForbiddenException('该业绩已处理'));
 
       await expect(service.approve('tx-1', 'reviewer-1')).rejects.toThrow(ForbiddenException);
-      await expect(service.approve('tx-1', 'reviewer-1')).rejects.toThrow('该报账已处理');
+      await expect(service.approve('tx-1', 'reviewer-1')).rejects.toThrow('该业绩已处理');
     });
   });
 
@@ -156,7 +156,7 @@ describe('BillingService', () => {
       mockTransactionService.batchApprove.mockResolvedValue({
         succeeded: 2,
         failed: 1,
-        errors: ['tx-2: 该报账已处理'],
+        errors: ['tx-2: 该业绩已处理'],
       });
 
       const result = await service.batchApprove(ids, reviewerId);
@@ -165,7 +165,7 @@ describe('BillingService', () => {
       expect(result.failed).toBe(1);
       expect(result.errors).toHaveLength(1);
       expect(result.errors[0]).toContain('tx-2');
-      expect(result.errors[0]).toContain('该报账已处理');
+      expect(result.errors[0]).toContain('该业绩已处理');
       expect(mockTransactionService.batchApprove).toHaveBeenCalledWith(ids, reviewerId, undefined, undefined);
     });
   });

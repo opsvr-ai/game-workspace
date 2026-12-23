@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002,TS003
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, Card, Statistic, Row, Col, Spin, Typography, InputNumber, Input, Button, Space, Popconfirm, Table, Tag, Tooltip} from 'antd';
@@ -233,7 +234,7 @@ const ProfitCalendarPage: React.FC = () => {
           </Text>
         }
       >
-        <Table
+        <AutoFilterTable
           size="small"
           rowKey="companionId"
           dataSource={compare.rows || []}
@@ -466,3 +467,4 @@ const ProfitCalendarPage: React.FC = () => {
 };
 
 export default ProfitCalendarPage;
+

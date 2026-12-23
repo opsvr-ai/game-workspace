@@ -115,7 +115,20 @@ describe('AuthService', () => {
       expect(jwtService.sign.mock.calls[0][0].sv).toBe(1);
     });
 
-    it('陪玩登录不顶号（多台在线不受影响）', async () => {
+    it('已有客户端在线时也顶掉旧设备（所有账号单点）', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue(createUser({ role: 'ADMIN' }));
+
+      await service.login({ username: 'admin_user', password: 'correct-password' });
+
+      expect(mockPrisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'user-001' },
+        data: { sessionVersion: { increment: 1 } },
+        select: { sessionVersion: true },
+      });
+      expect(wsGateway.kickUser).toHaveBeenCalledWith('user-001');
+    });
+
+    it('陪玩登录也顶号（所有账号只能一台电脑）', async () => {
       mockPrisma.user.findUnique.mockResolvedValue(
         createUser({
           role: 'COMPANION',
@@ -125,8 +138,8 @@ describe('AuthService', () => {
 
       await service.login({ username: 'p1', password: 'correct-password' });
 
-      expect(mockPrisma.user.update).not.toHaveBeenCalled();
-      expect(wsGateway.kickUser).not.toHaveBeenCalled();
+      expect(mockPrisma.user.update).toHaveBeenCalled();
+      expect(wsGateway.kickUser).toHaveBeenCalledWith('user-001');
     });
 
     it('should throw UnauthorizedException for wrong password', async () => {

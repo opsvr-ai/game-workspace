@@ -11,6 +11,7 @@ import {
   Headers,
   UseGuards,
   UnauthorizedException,
+  BadRequestException,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { JwtService } from '@nestjs/jwt';
@@ -42,7 +43,7 @@ export class BillingController {
       ...dto,
       companionId: req.user.companionId,
     });
-    return { code: 201, message: '报账提交成功', data };
+    return { code: 201, message: '业绩提交成功', data };
   }
 
   @Get('transactions')
@@ -202,13 +203,13 @@ export class BillingController {
       studioId: req.user.studioId,
     });
     this.wsGateway.notifyManagers(req.user.studioId, {
-      title: '待审核：陪玩报账',
-      desc: '有陪玩提交了报账，去「财务 → 报账审核」处理',
+      title: '待审核：陪玩业绩',
+      desc: '有陪玩提交了业绩，去「财务 → 业绩审核」处理',
       icon: '🧾',
       kind: 'finance',
       hrefKey: 'billing',
     });
-    return { code: 201, message: '报账提交成功', data };
+    return { code: 201, message: '业绩提交成功', data };
   }
 
   @Get('expense-reports')
@@ -237,10 +238,10 @@ export class BillingController {
     const approved = String(dto.status || '').toUpperCase() === 'APPROVED';
     if ((data as any)?.companionId) {
       this.wsGateway.notifyCompanionNotice((data as any).companionId, {
-        title: approved ? '报账已通过' : '报账被驳回',
+        title: approved ? '业绩已通过' : '业绩被驳回',
         desc: approved
-          ? '你的报账已通过审核'
-          : `你的报账被驳回${dto.note ? '：' + dto.note : ''}`,
+          ? '你的业绩已通过审核'
+          : `你的业绩被驳回${dto.note ? '：' + dto.note : ''}`,
         icon: approved ? '✅' : '⛔',
         kind: 'finance',
         hrefKey: 'billing',
@@ -317,8 +318,8 @@ export class BillingController {
       description: JSON.stringify(dto.screenshots),
     });
     this.wsGateway.notifyManagers(req.user.studioId, {
-      title: '待审核：陪玩报账',
-      desc: '有陪玩提交了今日报账，去「财务 → 报账审核」处理',
+      title: '待审核：陪玩业绩',
+      desc: '有陪玩提交了今日业绩，去「财务 → 业绩审核」处理',
       icon: '🧾',
       kind: 'finance',
       hrefKey: 'billing',
@@ -330,6 +331,10 @@ export class BillingController {
   @Roles(UserRole.COMPANION)
   async reportTodayV2(@Req() req: any, @Body() dto: { items: Array<{ orderId: string; sessionId?: string; gameName: string; amount: number; screenshotUrl?: string; customerWechat: string; claimedMode?: string; claimedPrice?: number; duration?: number; coName?: string; remark?: string }>; totalScreenshotUrl?: string }): Promise<ApiResponse<unknown>> {
     const totalAmount = dto.items.reduce((s, i) => s + (i.amount || 0), 0);
+    if (!dto.items.length || dto.items.some((i) => !i.orderId || !(Number(i.amount) > 0))) {
+      throw new BadRequestException('每一单都要填实收金额');
+    }
+    const enrichedItems = await this.billingService.enrichReportItems(req.user.companionId, dto.items);
     const screenshots: Record<string, string> = {};
     dto.items.forEach(i => { if (i.screenshotUrl) screenshots[i.orderId] = i.screenshotUrl; });
     const report = await this.billingService.createExpenseReport({
@@ -338,19 +343,20 @@ export class BillingController {
       type: 'TODAY_REVENUE',
       amount: totalAmount,
       screenshotUrl: dto.totalScreenshotUrl || undefined,
-      description: JSON.stringify({ screenshots, totalScreenshotUrl: dto.totalScreenshotUrl, items: dto.items }),
+      description: JSON.stringify({ screenshots, totalScreenshotUrl: dto.totalScreenshotUrl, items: enrichedItems }),
     });
+    await this.billingService.markReportAnomalySessions(enrichedItems as any);
 
-    // 管理端要实时知道有人提交了报账（老板 2026-10-04：交互双方都要有提示）
+    // 管理端要实时知道有人提交了业绩（老板 2026-10-04：交互双方都要有提示）
     this.wsGateway.notifyManagers(req.user.studioId, {
-      title: '待审核：陪玩报账',
-      desc: `有陪玩提交了今日报账 ¥${totalAmount}，去「财务 → 报账审核」处理`,
+      title: '待审核：陪玩业绩',
+      desc: `有陪玩提交了今日业绩 ¥${totalAmount}，去「财务 → 业绩审核」处理`,
       icon: '🧾',
       kind: 'finance',
       hrefKey: 'billing',
     });
 
-    // 把每单实际报账金额回写到客户身上，累计客户实际消费金额
+    // 把每单实际业绩金额回写到客户身上，累计客户实际消费金额
     await this.billingService.applyCustomerActualSpent(dto.items);
 
     // Compare with system-calculated order amounts for today

@@ -16,6 +16,7 @@ import {
   Badge,
   Tabs,
   Divider,
+  Result,
 } from 'antd';
 import { message } from '../../utils/feedback';
 import { PlusOutlined, EditOutlined } from '@ant-design/icons';
@@ -111,6 +112,13 @@ const ROLE_TAG: Record<string, { color: string; label: string }> = {
 
 const CSDispatchView: React.FC = () => {
   const user = useAuthStore((s) => s.user);
+  // 客服分组只对线上俱乐部（Studio.type=RENTAL）生效；线下工作室保持原流程。
+  const csGroup = (user as any)?.csGroup;
+  const isOnlineClub = (user as any)?.studioType === 'RENTAL';
+  const isLeadGroup = isOnlineClub && csGroup === 'LEAD';
+  // 两组都能用：既能采集客户/发单，也能接单派给陪玩
+  const canLead = isOnlineClub ? csGroup === 'LEAD' || csGroup === 'BOTH' : true;
+  const needsGroup = isOnlineClub && !csGroup;
   const navigate = useNavigate();
   const ordersPath =
     user?.role === 'COMPANION'
@@ -135,11 +143,27 @@ const CSDispatchView: React.FC = () => {
   const [directAddMode, setDirectAddMode] = useState(false);
   const [dispatchSourceOrderId, setDispatchSourceOrderId] = useState<string | null>(null);
   const [selectedCompanion, setSelectedCompanion] = useState<Personnel | null>(null);
-  const [urgencyFilter, setUrgencyFilter] = useState<string | undefined>();
   // 派单池的搜索：客户微信 / 小红书账号 / 来源平台 / 昵称 / 客户编号 / 游戏名……一个框全搜
   // （老板 2026-09-27 要求）。
   const [poolSearch, setPoolSearch] = useState('');
   const [companionSearch, setCompanionSearch] = useState('');
+  // 左侧人员列表默认收起，需要看人员/聊天时再展开（老板 2026-12-04：太占地方）
+  const [personnelCollapsed, setPersonnelCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('chunlv.csPersonnelCollapsed') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const togglePersonnel = () => {
+    setPersonnelCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('chunlv.csPersonnelCollapsed', next ? '1' : '0');
+      } catch { /* ignore */ }
+      return next;
+    });
+  };
   const [now, setNow] = useState(Date.now());
   const [disappearMinutes, setDisappearMinutes] = useState(10);
   const [scheduledDisappearMinutes, setScheduledDisappearMinutes] = useState(60);
@@ -148,9 +172,26 @@ const CSDispatchView: React.FC = () => {
   // 首页「到点该跟进」那条红条和侧边栏的待跟进角标都往 ?tab=followup 跳，
   // 老链接一律落到「工作微信客户」那一页，不用改大家收藏的地址。
   const tabParam = searchParams.get('tab');
-  const initialTab = tabParam === 'converted' || tabParam === 'followup' ? 'converted' : 'records';
+  const initialTab = tabParam === 'converted' || tabParam === 'followup' ? 'converted' : 'dispatch';
   const [activeTab, setActiveTab] = useState(initialTab);
   const [customerRefresh, setCustomerRefresh] = useState(0);
+  const [failedOrderCount, setFailedOrderCount] = useState(0);
+  // 失败单提醒不能等用户点进「订单池流转失败明细」才出现：父级单独轮询一次数量。
+  useEffect(() => {
+    let alive = true;
+    const loadFailedCount = async () => {
+      try {
+        const { data } = await ordersApi.urgent();
+        if (alive) setFailedOrderCount((data?.data || []).length);
+      } catch { /* 失败不打扰 */ }
+    };
+    void loadFailedCount();
+    const timer = setInterval(loadFailedCount, 60000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
   useEffect(() => {
     const t = searchParams.get('tab');
     if (t === 'converted' || t === 'followup') setActiveTab('converted');
@@ -185,6 +226,8 @@ const CSDispatchView: React.FC = () => {
   const [poolStatus, setPoolStatus] = useState<any>(
     null,
   );
+  // 派单工作台搜索时，把「工作微信客户」也一起搜出来；以前只能在另一个页签单独搜。
+  const [workWechatItems, setWorkWechatItems] = useState<any[]>([]);
   const [studioGroup, setStudioGroup] = useState<{ id: string; groupName: string } | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -240,6 +283,24 @@ const CSDispatchView: React.FC = () => {
       setPoolStatus(data.data);
     } catch {
       /* silent */
+    }
+  }, []);
+
+  const loadWorkWechatItems = useCallback(async () => {
+    try {
+      const [convRes, followRes] = await Promise.all([
+        ordersApi.csConverted(),
+        ordersApi.csFollowup(),
+      ]);
+      const byId = new Map<string, any>();
+      for (const r of convRes.data.data || []) byId.set(r.id, { ...r, _converted: true });
+      for (const r of followRes.data.data || []) {
+        const prev = byId.get(r.id);
+        byId.set(r.id, prev ? { ...prev, ...r, _converted: true } : { ...r, _converted: false });
+      }
+      setWorkWechatItems(Array.from(byId.values()));
+    } catch {
+      setWorkWechatItems([]);
     }
   }, []);
 
@@ -337,7 +398,8 @@ const CSDispatchView: React.FC = () => {
   useEffect(() => {
     fetchCompanions();
     fetchPool();
-  }, [fetchCompanions, fetchPool]);
+    loadWorkWechatItems();
+  }, [fetchCompanions, fetchPool, loadWorkWechatItems]);
 
   useEffect(() => {
     if (user?.role === 'COMPANION') fetchPoolStatus();
@@ -358,11 +420,12 @@ const CSDispatchView: React.FC = () => {
     intervalRef.current = visibleInterval(() => {
       fetchPool();
       fetchCompanions();
+      loadWorkWechatItems();
     }, 60000);
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current);
     };
-  }, [fetchPool, fetchCompanions]);
+  }, [fetchPool, fetchCompanions, loadWorkWechatItems]);
 
   // Chat notification tracking
   const conversations = useChatStore((s) => s.conversations);
@@ -434,21 +497,44 @@ const CSDispatchView: React.FC = () => {
   const filteredOrders = useMemo(() => {
     let result = poolOrders;
     if (poolSearch) result = result.filter((o) => orderMatchesSearch(o, poolSearch));
-    if (urgencyFilter) result = result.filter((o) => (o as any).customFields?.urgency === urgencyFilter);
     // 抢单池永远是「新单在最上面」。服务端已经按发布时间倒序返回，
     // 这里再排一次是为了不依赖接口顺序：以前这页直接用服务端顺序（最老的在前），
     // 结果客服在派单工作台看到自己刚发的单掉到列表最底部。
     return [...result].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
     );
-  }, [poolOrders, poolSearch, urgencyFilter]);
+  }, [poolOrders, poolSearch]);
+
+  // 同一个搜索框也搜工作微信客户：订单池 + 工作微信客户一起出结果。
+  const workWechatMatches = useMemo(() => {
+    if (!poolSearch.trim()) return [];
+    return workWechatItems.filter((r) => orderMatchesSearch(r, poolSearch));
+  }, [workWechatItems, poolSearch]);
 
   const loadDispatchRecords = useCallback(async () => {
     setLoadingRecords(true);
     try {
-      const { data } = await ordersApi.list({ page: 1, pageSize: 50 });
+      // 老板口径的「当天」是营业日：12:00 到次日 12:00，不是 0 点。
+      const start = new Date();
+      start.setHours(12, 0, 0, 0);
+      if (start.getTime() > Date.now()) start.setDate(start.getDate() - 1);
+      const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+      const { data } = await ordersApi.list({ page: 1, pageSize: 200 });
       const payload = data?.data;
-      setDispatchRecords(Array.isArray(payload) ? payload : payload?.items || []);
+      const all = Array.isArray(payload) ? payload : payload?.items || [];
+      const seen = new Set<string>();
+      setDispatchRecords(
+        all.filter((o: any) => {
+          const at = new Date(o.grabbedAt || o.createdAt).getTime();
+          if (at < start.getTime() || at >= end.getTime()) return false;
+          // 抢单记录只留“抢首单”：续单/复购不在这里重复刷屏。
+          if (o.type !== 'NEW') return false;
+          const key = `${o.companionId || ''}-${o.customerId || ''}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        }),
+      );
     } catch {
       setDispatchRecords([]);
     } finally {
@@ -460,6 +546,68 @@ const CSDispatchView: React.FC = () => {
     void loadDispatchRecords();
   }, [loadDispatchRecords]);
 
+
+  if (needsGroup) {
+    return (
+      <Result
+        status="info"
+        title="等待店长分配客服组"
+        subTitle="账号已通过审核。请店长在「设置 → 客服设置 → 客服分组」里分配：截流组 或 派单组。分配后重新登录即可使用。"
+      />
+    );
+  }
+
+  if (isLeadGroup) {
+    return (
+      <div>
+        <Space style={{ marginBottom: 12 }}>
+          <Button
+            icon={React.createElement(PlusOutlined)}
+            onClick={() => {
+              setDirectAddMode(false);
+              setEditingOrder(null);
+              setModalOpen(true);
+            }}
+          >
+            发布订单
+          </Button>
+          <Button
+            type="primary"
+            icon={React.createElement(PlusOutlined)}
+            onClick={() => {
+              setDirectAddMode(true);
+              setEditingOrder(null);
+              setModalOpen(true);
+            }}
+          >
+            添加到工作微信
+          </Button>
+        </Space>
+        <CsConvertedPanel
+          refreshSignal={customerRefresh}
+          onDispatch={(r: any) => handleDispatch(r, { cultivated: true })}
+        />
+        <CreateOrderModal
+          open={modalOpen || !!editingOrder}
+          directAddMode={directAddMode}
+          onClose={() => {
+            setModalOpen(false);
+            setDispatchPrefill(null);
+            setDispatchSourceOrderId(null);
+            setDirectAddMode(false);
+            setEditingOrder(null);
+          }}
+          onCreated={() => {
+            setEditingOrder(null);
+            setCustomerRefresh((v) => v + 1);
+          }}
+          userId={useAuthStore.getState().user?.id}
+          editingOrder={editingOrder || undefined}
+          initialValues={dispatchPrefill || undefined}
+        />
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -487,6 +635,8 @@ const CSDispatchView: React.FC = () => {
                   }}
                 >
                   <Space align="start">
+                    {canLead && (
+                      <>
                     <Button icon={React.createElement(PlusOutlined)} onClick={() => { setDirectAddMode(false); setEditingOrder(null); setModalOpen(true); }}>
                       发布订单
                     </Button>
@@ -500,6 +650,8 @@ const CSDispatchView: React.FC = () => {
                         客户还没决定打、先加上微信的走这里：只进工作微信客户，不打扰陪玩
                       </div>
                     </div>
+                      </>
+                    )}
                   </Space>
                 </div>
 
@@ -507,10 +659,40 @@ const CSDispatchView: React.FC = () => {
         gutter={6}
         style={{ background: BG.base, borderRadius: 10, padding: 8, minHeight: 0 }}
       >
-        {/* Left: Companion sidebar */}
+        {personnelCollapsed && (
+          <Col flex="0 0 38px" style={{ display: 'flex', justifyContent: 'center', paddingTop: 8 }}>
+            <button
+              type="button"
+              onClick={togglePersonnel}
+              title="展开人员列表"
+              style={{
+                width: 30,
+                height: 92,
+                borderRadius: 10,
+                border: '1px solid #e7e9f2',
+                background: '#fff',
+                color: '#5b6478',
+                fontSize: 12,
+                letterSpacing: 2,
+                writingMode: 'vertical-rl',
+                cursor: 'pointer',
+                boxShadow: '0 2px 8px rgba(20,24,40,.06)',
+              }}
+            >
+              人员
+            </button>
+          </Col>
+        )}
+        {/* Left: Companion sidebar（默认收起，点左侧「人员」标签再显示） */}
+        {!personnelCollapsed && (
         <Col flex={fixedColumnFlex(PERSONNEL_COLUMN_WIDTH)} style={fixedColumnStyle(PERSONNEL_COLUMN_WIDTH)}>
           <Card
             title={<span style={{ fontSize: DATA_FONT_SIZE, fontWeight: 600 }}>人员</span>}
+            extra={
+              <Button size="small" type="text" onClick={togglePersonnel} style={{ color: TEXT.tertiary }}>
+                收起
+              </Button>
+            }
             size="small"
             className="personnel-list-card"
             style={{ borderRadius: 8 }}
@@ -793,6 +975,7 @@ const CSDispatchView: React.FC = () => {
             )}
           </Card>
         </Col>
+        )}
 
         {/* Center: Order Pool */}
         {/* basis 必须是 0：行内容（订单信息那一长串）比列宽还宽时，flex-basis:auto
@@ -856,19 +1039,7 @@ const CSDispatchView: React.FC = () => {
                   style={{ width: 260 }}
                   size="small"
                 />
-                <Select
-                  placeholder="紧急程度"
-                  value={urgencyFilter}
-                  onChange={setUrgencyFilter}
-                  allowClear
-                  style={{ width: 120 }}
-                  size="small"
-                >
-                  <Select.Option value="now">立即打</Select.Option>
-                  <Select.Option value="later">预约</Select.Option>
-                  <Select.Option value="urgent">急单</Select.Option>
-                </Select>
-                {(poolSearch || urgencyFilter) && (
+                {(poolSearch) && (
                   <Text type="secondary" style={{ fontSize: 12, lineHeight: '24px' }}>
                     筛选结果: {filteredOrders.length}/{poolCount}
                   </Text>
@@ -979,63 +1150,67 @@ const CSDispatchView: React.FC = () => {
                 />
               )}
             </div>
+            {poolSearch && workWechatMatches.length > 0 && (
+              <div style={{ marginTop: 12, borderTop: '1px solid ' + BORDER.secondary, paddingTop: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                  <Text strong>工作微信客户</Text>
+                  <Tag color="blue">匹配 {workWechatMatches.length} 条</Tag>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    搜索同时覆盖已添加到工作微信的客户
+                  </Text>
+                </div>
+                <OrderTable
+                  orders={workWechatMatches}
+                  hideStudio
+                  pageSize={10}
+                  emptyText={`工作微信客户里没有匹配「${poolSearch}」的记录。`}
+                />
+              </div>
+            )}
           </div>
 
-        </Col>
-
-        {/* Right: Stats + Chat panel */}
-        <Col flex={fixedColumnFlex(QUICK_STATS_COLUMN_WIDTH)} style={fixedColumnStyle(QUICK_STATS_COLUMN_WIDTH)}>
-          <Card size="small" style={{ borderRadius: 8 }} bodyStyle={{ padding: '6px 8px' }}>
-            <div style={{ textAlign: 'right', lineHeight: 2, fontSize: 13 }}>
-              <div>
-                🟢 空闲 <b>{idleCount}</b>
-              </div>
-              <div>
-                🔴 接单 <b>{busyCount}</b>
-              </div>
-              <div>
-                🟡 娱乐 <b>{entertainCount}</b>
-              </div>
-              <div>
-                🟠 休息 <b>{restingCount}</b>
-              </div>
-              <div>
-                ⚪ 离线 <b>{offlineCount}</b>
-              </div>
-              <div style={{ borderTop: '1px solid ' + BORDER.base, paddingTop: 4 }}>
-                📦 待派 <b>{poolCount}</b>
-              </div>
-            </div>
+          <Card
+            size="small"
+            title={<span style={{ fontSize: 14, fontWeight: 600 }}>抢单记录</span>}
+            extra={<Button size="small" onClick={loadDispatchRecords} loading={loadingRecords}>刷新</Button>}
+            style={{ marginTop: 12, borderRadius: 8 }}
+          >
+            <OrderTable
+              orders={dispatchRecords}
+              loading={loadingRecords}
+              emptyText="暂无抢单记录"
+              hideCustomerSource
+              pageSize={20}
+            />
           </Card>
         </Col>
+
       </Row>
               </>
             ),
           },
           {
-            key: 'records',
-            label: <span style={{ color: TEXT.heading, fontWeight: 600 }}>接单记录</span>,
-            children: (
-              <Card
-                size="small"
-                title="接单记录"
-                extra={<Button size="small" onClick={loadDispatchRecords} loading={loadingRecords}>刷新</Button>}
-                style={{ borderRadius: 8 }}
-              >
-                <OrderTable
-                  orders={dispatchRecords}
-                  loading={loadingRecords}
-                  emptyText="暂无接单记录"
-                  hideCustomerSource
-                  pageSize={20}
-                />
-              </Card>
-            ),
-          },
-          {
             key: 'pending',
-            label: <span style={{ color: BRAND.primary, fontWeight: 600 }}>订单池流转失败明细</span>,
-            children: <UrgentOrdersPanel onDispatch={handleDispatch} onGotoFollowup={() => setActiveTab('converted')} />,
+            label: (
+              <span
+                style={{
+                  color: failedOrderCount > 0 ? SEMANTIC.danger : BRAND.primary,
+                  fontWeight: 600,
+                }}
+              >
+                订单池流转失败明细
+                {failedOrderCount > 0 ? (
+                  <span className="failed-count-pulse">（{failedOrderCount}）</span>
+                ) : null}
+              </span>
+            ),
+            children: (
+              <UrgentOrdersPanel
+                onDispatch={handleDispatch}
+                onGotoFollowup={() => setActiveTab('converted')}
+                onCountChange={setFailedOrderCount}
+              />
+            ),
           },
           {
             key: 'converted',

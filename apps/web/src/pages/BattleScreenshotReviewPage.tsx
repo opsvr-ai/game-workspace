@@ -17,6 +17,7 @@ const STATUS: Record<string, { color: string; label: string }> = {
   PENDING: { color: 'gold', label: '待审核' },
   APPROVED: { color: 'green', label: '已采纳' },
   REJECTED: { color: 'red', label: '已驳回' },
+  PARTIAL: { color: 'orange', label: '部分通过' },
 };
 
 // 图片在服务器上丢了 / 加载失败时的占位，别留一块空白让人以为页面坏了。

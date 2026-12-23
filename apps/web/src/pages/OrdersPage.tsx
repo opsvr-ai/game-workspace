@@ -1,3 +1,4 @@
+import AutoFilterTable from '../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002
 import React, { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -208,6 +209,8 @@ const OrdersPage: React.FC = () => {
   const [supplementTarget, setSupplementTarget] = useState<any>(null);
   const [coEndTarget, setCoEndTarget] = useState<{ orderId: string; sessionId: string } | null>(null);
   const [coSessions, setCoSessions] = useState<Record<string, any>>({});
+  // 主陪自己的进行中会话（「我发布的」里也要能点结束服务；以前只给副陪做了这个入口）。
+  const [myActiveSessions, setMyActiveSessions] = useState<Record<string, any>>({});
   const [coNow, setCoNow] = useState(Date.now());
   const [coContinueTarget, setCoContinueTarget] = useState<any>(null);
   const [supplementReason, setSupplementReason] = useState('');
@@ -368,6 +371,33 @@ const OrdersPage: React.FC = () => {
     if (user.role === 'CS') return r.csUserId === user.id;
     if (user.role === 'ADMIN') return r.studioId === user.studioId;
     return user.role === 'OWNER';
+  };
+
+  /** 未被抢之前可以撤回：发布人 / 本店店长 / 老板。 */
+  const canWithdrawOrder = (r: any) => {
+    if (!user || isCompanion || r.status !== 'PENDING' || r.companionId || r.coCompanionId) return false;
+    if (user.role === 'CS') return r.csUserId === user.id;
+    if (user.role === 'ADMIN') return r.studioId === user.studioId;
+    return user.role === 'OWNER';
+  };
+  const withdrawOrder = (r: any) => {
+    Modal.confirm({
+      title: `撤回订单 ${r.orderCode || ''}`,
+      content: '撤回后这张单会从抢单池消失，确定撤回？',
+      okText: '撤回',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          await ordersApi.cancel(r.id, '发布者撤回');
+          message.success('订单已撤回');
+          window.dispatchEvent(new Event('chunlv:order-pool-updated'));
+          fetch();
+        } catch (e: any) {
+          message.error(extractErrorMessage(e, '撤回失败'));
+        }
+      },
+    });
   };
 
   /**
@@ -708,6 +738,9 @@ const OrdersPage: React.FC = () => {
 
   const renderAdminActions = (r: any) => (
     <>
+      <Button type="link" size="small" onClick={() => setDetailOrder(r)}>
+        详情
+      </Button>
       {r.status !== 'DONE' && r.status !== 'CANCELLED' && (
         <Button
           type="link"
@@ -782,6 +815,44 @@ const OrdersPage: React.FC = () => {
     return () => { cancelled = true; clearInterval(tick); };
   }, [orders, isCompanion, companionScope, user?.companionId]);
 
+  // 主陪 / 副陪都算：只要这一单有属于我的 ACTIVE 会话，操作列就显示「结束服务」。
+  // 老板 2026-11-21：童佳靖在自己「我发布的」里看到进行中的单，却没有结束服务按钮。
+  useEffect(() => {
+    if (!isCompanion || !user?.companionId) {
+      setMyActiveSessions({});
+      return;
+    }
+    let cancelled = false;
+    const active = (orders || []).filter(
+      (o: any) =>
+        (o.status === 'GRABBED' || o.status === 'CONFIRMED') &&
+        (o.companionId === user.companionId || o.coCompanionId === user.companionId),
+    );
+    Promise.all(
+      active.map(async (o: any) => {
+        try {
+          const { data } = await ordersApi.getSessions(o.id);
+          const s = (data.data || []).find(
+            (x: any) =>
+              x.status === 'ACTIVE' &&
+              (x.companionId === user.companionId || x.coCompanionId === user.companionId),
+          );
+          return [o.id, s] as const;
+        } catch {
+          return [o.id, null] as const;
+        }
+      }),
+    ).then((pairs) => {
+      if (cancelled) return;
+      const next: Record<string, any> = {};
+      for (const [id, s] of pairs) if (s) next[id] = s;
+      setMyActiveSessions(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [orders, isCompanion, user?.companionId]);
+
   const openCoEnd = async (r: any) => {
     try {
       const { data } = await ordersApi.getSessions(r.id);
@@ -850,10 +921,59 @@ const OrdersPage: React.FC = () => {
     // 数据行高统一 33px。
     return (
       <div style={ACTION_ROW}>
-        {isCoCompanion && coSessions[r.id] && (r.status === 'GRABBED' || r.status === 'CONFIRMED') && (
-          <Button size="small" danger onClick={() => openCoEnd(r)}>
-            结束服务
-          </Button>
+        {canWithdrawOrder(r) && (
+          <span style={actionSlot(36)}>
+            <Button size="small" danger style={{ width: 36 }} onClick={() => withdrawOrder(r)}>
+              撤回
+            </Button>
+          </span>
+        )}
+        {isCompanion && myActiveSessions[r.id] && (
+          <Space size={4} wrap>
+            {!myActiveSessions[r.id].startedAt && (
+              <>
+                <Button
+                  size="small"
+                  onClick={async () => {
+                    try {
+                      await ordersApi.broadcastPartnerInvite(myActiveSessions[r.id].id);
+                      message.success('已重新广播邀请搭档');
+                      fetch();
+                    } catch (e: any) {
+                      message.error(extractErrorMessage(e, '重新邀请失败'));
+                    }
+                  }}
+                >
+                  重新邀请
+                </Button>
+                <Button
+                  size="small"
+                  type="primary"
+                  onClick={async () => {
+                    try {
+                      await ordersApi.startSingleSession(myActiveSessions[r.id].id, {
+                        claimedMode: myActiveSessions[r.id].claimedMode || '机密',
+                        claimedPrice: Number(myActiveSessions[r.id].claimedPrice) || 35,
+                        duration: Number(myActiveSessions[r.id].duration) || 1,
+                        useDeposit: !!myActiveSessions[r.id].paidByDeposit,
+                      });
+                      // 订单页点「开始单陪」也必须让客户端开始工作记录截图（以前漏了这一步，整段服务没有截图）。
+                      try { (window as any).electronAPI?.sessionWatch?.(myActiveSessions[r.id].id); } catch { /* ignore */ }
+                      message.success('已按单陪开始服务');
+                      fetch();
+                    } catch (e: any) {
+                      message.error(extractErrorMessage(e, '开始单陪失败'));
+                    }
+                  }}
+                >
+                  开始单陪
+                </Button>
+              </>
+            )}
+            <Button size="small" danger onClick={() => setCoEndTarget({ orderId: r.id, sessionId: myActiveSessions[r.id].id })}>
+              结束服务
+            </Button>
+          </Space>
         )}
         <span style={actionSlot(36)}>
           {chatTarget && (
@@ -1067,10 +1187,6 @@ const OrdersPage: React.FC = () => {
               onClick={() => respondIncomingTransfer(incomingTransfer, true)}
             >
               接手
-            </Button>
-          ) : canEditOrder(r) ? (
-            <Button size="small" style={{ width: 36 }} onClick={() => setEditingOrder(r)}>
-              修改
             </Button>
           ) : outTransferMap[r.id] ? (
             // 已经发出转让申请、在等对方同意（老板 2026-10-03）：这一格换成「撤回」，
@@ -1297,7 +1413,13 @@ const OrdersPage: React.FC = () => {
     setOrderSearch('');
   };
   // 「每一个标签」先在这里筛一遍（都满足才留下）—— 维度 / 选项 / 判定见 constants/orderFilters.ts。
-  const tagFiltered = applyOrderTagFilters(orders, tagFilters, filterDimensions);
+  // 「加到工作微信」的记录（directAdd）在“指定给某个陪玩”后会生成一张正式派单；
+  // 两张单同时在订单管理里出现会让人以为重复，所以源记录有子单时只在客户台账里保留。
+  const linkedSourceIds = new Set(
+    orders.map((o: any) => o.customFields?.cultivatedFromOrderId).filter(Boolean),
+  );
+  const tagFiltered = applyOrderTagFilters(orders, tagFilters, filterDimensions)
+    .filter((o: any) => !(o.customFields?.directAdd === true && linkedSourceIds.has(o.id)));
 
   const sorted = [...tagFiltered]
     .sort((a: any, b: any) => {
@@ -1329,18 +1451,58 @@ const OrdersPage: React.FC = () => {
   // 订单管理的列来自 components/orderColumns.tsx —— 和派单管理下面的三张订单列表共用同一份，
   // 保证「订单管理 / 流转失败明细 / 跟进列表 / 流转明细」四处的订单长得一模一样
   // （老板 2026-09-28：「流转失败列表页很混乱，你再查查所有角色所有页面 还有同样问题的么」）。
+  const mergedCustomerColumn = {
+    title: '客户',
+    key: 'customerMerged',
+    width: 260,
+    render: (_: unknown, o: any) => {
+      const cf = o.customFields || {};
+      const name = cf.customerNickname || o.customer?.nickname || '';
+      const code = o.customer?.customerCode || '';
+      const wechat = cf.customerWechat || o.customer?.wechatId || '';
+      const remark = cf.customerWechatRemark || '';
+      const source = isCompanion
+        ? ''
+        : [cf.customerSource, cf.customerSourceAccount].filter(Boolean).join(' · ');
+      const line1 = [name || '客户', code ? `#${code}` : ''].filter(Boolean).join(' ');
+      if (!line1 && !wechat && !source) return <Text type="secondary">-</Text>;
+      return (
+        <div title={[line1, wechat, remark, source].filter(Boolean).join(' · ')} style={{ lineHeight: 1.35, minWidth: 0 }}>
+          <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <Text strong>{line1}</Text>
+          </div>
+          {(wechat || remark) && (
+            <div style={{ fontSize: 11, color: TEXT.secondary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              微信 {wechat || '-'}{remark ? `（${remark}）` : ''}
+            </div>
+          )}
+          {source && (
+            <div style={{ fontSize: 11, color: TEXT.tertiary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {source}
+            </div>
+          )}
+        </div>
+      );
+    },
+  };
+  const mergedCustomerKeys = new Set([
+    'customerSource', 'customerSourceAccount', 'customerNickname',
+    'customerAccountId', 'customerContact',
+  ]);
+  const baseOrderColumns = buildOrderColumns({
+    isCompanion,
+    canSeeSourceFor: (o: any) => canSeeCustomerSource(o, user),
+    inactiveAccounts,
+    widths: isCompanion ? undefined : fittedColumns.widths,
+    // 客服 / 店长能点状态格记结果、点小字把线上→线下的单放给线下；陪玩端不给这两个入口
+    onOutcomeClick: isCompanion ? undefined : (o: any) => setOutcomeOrder(o),
+    onReleaseToOffline: isCompanion ? undefined : (o: any) => setReleaseOrder(o),
+  });
+  const insertAt = Math.max(0, baseOrderColumns.findIndex((c: any) => c.key === 'customerSource'));
+  const orderColumnsWithoutCustomer = baseOrderColumns.filter((c: any) => !mergedCustomerKeys.has(String(c.key)));
+  orderColumnsWithoutCustomer.splice(insertAt, 0, mergedCustomerColumn);
   const columns = [
-    // 管理端把按窗口算出来的列宽传进去（客户账号这类列窗口一宽就变宽）；
-    // 陪玩端不传，维持固定的窄版列宽（见 orderColumns.tsx 的 OrderColumnOptions.widths）
-    ...buildOrderColumns({
-      isCompanion,
-      canSeeSourceFor: (o: any) => canSeeCustomerSource(o, user),
-      inactiveAccounts,
-      widths: isCompanion ? undefined : fittedColumns.widths,
-      // 客服 / 店长能点状态格记结果、点小字把线上→线下的单放给线下；陪玩端不给这两个入口
-      onOutcomeClick: isCompanion ? undefined : (o: any) => setOutcomeOrder(o),
-      onReleaseToOffline: isCompanion ? undefined : (o: any) => setReleaseOrder(o),
-    }),
+    ...orderColumnsWithoutCustomer,
     {
       title: '操作',
       key: 'actions',
@@ -1358,7 +1520,7 @@ const OrdersPage: React.FC = () => {
           title={
             isCompanion
               ? companionScope === 'published'
-                ? '我发布的订单'
+                ? '我创建的客户订单'
                 : companionScope === 'served'
                   ? '我是副陪的订单'
                   : '我抢到的订单'
@@ -1376,23 +1538,6 @@ const OrdersPage: React.FC = () => {
           extra={
             <div style={{ display: 'flex', gap: 8 }}>
               {!isCompanion && <SupplementReviewButton />}
-              <Select
-                placeholder="全部状态"
-                allowClear
-                value={statusFilter || undefined}
-                onChange={(v) => setStatusFilter(v || '')}
-                style={{ width: 120 }}
-              >
-                {Object.entries(orderStatusConfig).map(([k, v]) => (
-                  <Option key={k} value={k}>
-                    {v.label}
-                  </Option>
-                ))}
-              </Select>
-              <DatePicker placeholder="筛选日期" value={dateFilter} onChange={setDateFilter} style={{ width: 140 }} />
-              <Button icon={React.createElement(ReloadOutlined)} onClick={fetch} loading={loading}>
-                刷新
-              </Button>
             </div>
           }
         />
@@ -1416,7 +1561,7 @@ const OrdersPage: React.FC = () => {
                     mode: 'RENEW',
                     mainPrice: Number(s.claimedPrice || (s.duration ? s.amount / s.duration : 0)) || undefined,
                     coPrice: Number(s.coAmount || 0) || undefined,
-                  })}>续单</Button>
+                  })}>继续服务</Button>
                   <Button size="small" danger onClick={() => setCoEndTarget({ orderId, sessionId: s.id })}>结束服务</Button>
                 </div>
               );
@@ -1425,14 +1570,48 @@ const OrdersPage: React.FC = () => {
         )}
         <AnnouncementBar slot="orders" />
         <PartnerInviteCards />
-        {/* Filter bar：常用条件只留一行，其余收进「更多筛选」 */}
-        <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        {/* 统一筛选栏：搜索 / 状态 / 日期 / 类型 / 范围 / 更多筛选全部收在这一条 */}
+        <div
+          style={{
+            display: 'flex',
+            gap: 8,
+            marginBottom: 10,
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            background: '#fff',
+            border: '1px solid #eef0f5',
+            borderRadius: 12,
+            padding: '10px 12px',
+            boxShadow: '0 1px 2px rgba(20, 24, 40, .03)',
+          }}
+        >
           <Input.Search
             placeholder={ORDER_SEARCH_PLACEHOLDER}
             allowClear
             value={orderSearch}
             onChange={(e) => setOrderSearch(e.target.value)}
             style={{ width: 300 }}
+            size="small"
+          />
+          <Select
+            placeholder="全部状态"
+            allowClear
+            value={statusFilter || undefined}
+            onChange={(v) => setStatusFilter(v || '')}
+            style={{ width: 120 }}
+            size="small"
+          >
+            {Object.entries(orderStatusConfig).map(([k, v]) => (
+              <Option key={k} value={k}>
+                {v.label}
+              </Option>
+            ))}
+          </Select>
+          <DatePicker
+            placeholder="筛选日期"
+            value={dateFilter}
+            onChange={setDateFilter}
+            style={{ width: 140 }}
             size="small"
           />
           {typeFilterDimension && (
@@ -1476,10 +1655,19 @@ const OrdersPage: React.FC = () => {
               options={[
                 { label: scopeTabLabel('我抢到的', 'taken'), value: 'taken' },
                 { label: scopeTabLabel('我是副陪的', 'served'), value: 'served' },
-                { label: scopeTabLabel('我发布的', 'published'), value: 'published' },
+                { label: scopeTabLabel('我创建的客户', 'published'), value: 'published' },
               ]}
             />
           )}
+          <Button
+            size="small"
+            icon={React.createElement(ReloadOutlined)}
+            onClick={fetch}
+            loading={loading}
+            style={{ marginLeft: 'auto' }}
+          >
+            刷新
+          </Button>
           {(orderSearch || activeFilterCount > 0 || companionFilter || csFilter || dateFilter) && (
             <>
               <Text type="secondary" style={{ fontSize: 12, lineHeight: '24px' }}>
@@ -1563,7 +1751,7 @@ const OrdersPage: React.FC = () => {
           <Card size="small" style={{ overflow: 'auto' }}>
             {/* 这个 div 就是「表格真正能用的宽度」，窗口拖动 / 侧栏收起都会重新量一遍 */}
             <div ref={tableWrapRef}>
-              <Table
+              <AutoFilterTable
                 className="data-table"
                 rowKey="id"
                 columns={columns as any}
@@ -1574,8 +1762,8 @@ const OrdersPage: React.FC = () => {
                   total: orderTotal,
                   pageSize: 50,
                   showSizeChanger: false,
-                  showTotal: (total) => `共 ${total} 单`,
-                  onChange: (p) => setOrderPage(p),
+                  showTotal: (total: number) => `共 ${total} 单`,
+                  onChange: (p: number) => setOrderPage(p),
                 }}
                 style={TABLE_STYLE}
                 scroll={{
@@ -1585,7 +1773,7 @@ const OrdersPage: React.FC = () => {
                 }}
                 locale={{
                   emptyText: isCs && csScope === 'mine'
-                    ? '暂无我发布的订单，可切到「全店订单」查看'
+                    ? '暂无我创建的客户订单，可切到「全店订单」查看'
                     : isCompanion && companionScope === 'published'
                       ? '我还没发过订单'
                       : isCompanion && companionScope === 'served'
@@ -2022,3 +2210,5 @@ const OrdersPage: React.FC = () => {
 };
 
 export default OrdersPage;
+
+

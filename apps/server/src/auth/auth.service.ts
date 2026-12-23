@@ -28,7 +28,8 @@ export class AuthService {
       where: { username: dto.username },
       include: {
         companion: { select: { id: true, reviewStatus: true, isResigned: true } },
-        studio: { select: { name: true, displayName: true } },
+        studio: { select: { name: true, displayName: true, type: true } },
+        csProfile: { select: { csGroup: true } },
       },
     });
 
@@ -57,11 +58,11 @@ export class AuthService {
       throw new ForbiddenException('账号尚未通过审核，请联系管理员');
     }
 
-    // 单点登录（老板 2026-10-01）：管理 / 客服每登录一次就把 sessionVersion +1，
-    // 旧电脑上那张令牌的号码立刻对不上 → 下一次请求 401（前端提示「已在别处登录」并回登录页）。
-    // 陪玩不 +1：多台在线不受影响。
+    // 单点登录（老板 2026-10-30 定稿）：所有账号都只能一台电脑在线。
+    // 新电脑登录 sessionVersion +1，并踢掉旧连接；旧电脑下一次请求 401，
+    // 前端提示「已在别处登录」并回登录页。
     let sessionVersion = user.sessionVersion;
-    if (MANAGED_ROLES.includes(user.role as UserRole)) {
+    {
       const bumped = await this.prisma.user.update({
         where: { id: user.id },
         data: { sessionVersion: { increment: 1 } },
@@ -114,10 +115,19 @@ export class AuthService {
       role: user.role as UserRole,
       studioId: user.studioId,
       studioName: user.studio?.displayName || user.studio?.name || null,
+      studioType: user.studio?.type || null,
       companionId: user.companion?.id,
       displayName: user.displayName,
       avatar: user.avatar,
       pendingReviewCount,
+      csGroup:
+        user.role === 'CS' && user.studio?.type === 'RENTAL'
+          ? ((user as any).csProfile?.csGroup === 'LEAD' ||
+              (user as any).csProfile?.csGroup === 'DISPATCH' ||
+              (user as any).csProfile?.csGroup === 'BOTH'
+              ? ((user as any).csProfile?.csGroup as 'LEAD' | 'DISPATCH' | 'BOTH')
+              : null)
+          : null,
     };
 
     // 记录软件登录时间：只记最近一次登录，用于看板区分「开机 / 登录软件 / 上线」。
@@ -250,7 +260,7 @@ export class AuthService {
       where: { id: userId },
       include: {
         companion: { select: { id: true, isResigned: true } },
-        studio: { select: { name: true, displayName: true } },
+        studio: { select: { name: true, displayName: true, type: true } },
       },
     });
     if (!user) throw new UnauthorizedException('用户不存在');
@@ -361,6 +371,26 @@ export class AuthService {
     return createHash('sha256').update(String(password || '')).digest('hex');
   }
 
+  /**
+   * 历史脏数据兼容：以前保存时用了 JSON.stringify，配置里存成了
+   * `"abc..."`（带外层引号）。旧逻辑拿它和裸 hash 比较永远不相等，
+   * 表现就是「输对管理员密码也退不出去 / 改不了密码」。
+   * 读取和比较时统一剥掉外层引号。
+   */
+  private normalizeClientAdminHash(value: unknown): string {
+    const raw = String(value ?? '').trim();
+    if (!raw) return '';
+    if (raw.startsWith('"') && raw.endsWith('"')) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed === 'string') return parsed.trim();
+      } catch {
+        /* 不是合法 JSON 字符串就按下面兜底 */
+      }
+    }
+    return raw.replace(/^"+|"+$/g, '').trim();
+  }
+
   private clientAdminConfigKey(studioId?: string | null): string {
     return `client.admin_password_hash.${studioId || 'global'}`;
   }
@@ -369,7 +399,15 @@ export class AuthService {
     const row = await this.prisma.systemConfig
       .findUnique({ where: { key: this.clientAdminConfigKey(studioId) } })
       .catch(() => null);
-    const value = typeof row?.value === 'string' ? row.value : '';
+    let value = this.normalizeClientAdminHash(row?.value);
+    // 老板账号没有 studioId：他改的是全店默认，店长没单独设置时必须继承这个值，
+    // 否则老板改完、客户端仍读 123456。
+    if (!value) {
+      const globalRow = await this.prisma.systemConfig
+        .findUnique({ where: { key: 'client.admin_password_hash' } })
+        .catch(() => null);
+      value = this.normalizeClientAdminHash(globalRow?.value);
+    }
     return value || this.clientAdminHash('123456');
   }
 
@@ -377,11 +415,32 @@ export class AuthService {
     if (!newPassword || newPassword.length < 4) throw new BadRequestException('新密码至少 4 位');
     const current = await this.getClientAdminPasswordHash(studioId);
     if (current !== this.clientAdminHash(oldPassword)) throw new BadRequestException('旧管理员密码错误');
-    await this.prisma.systemConfig.upsert({
-      where: { key: this.clientAdminConfigKey(studioId) },
-      create: { key: this.clientAdminConfigKey(studioId), value: JSON.stringify(this.clientAdminHash(newPassword)) },
-      update: { value: JSON.stringify(this.clientAdminHash(newPassword)) },
-    });
+    const hash = this.clientAdminHash(newPassword);
+    const keys = [this.clientAdminConfigKey(studioId)];
+    // OWNER（studioId 为空）同时写旧全局键，兼容老客户端。
+    if (!studioId) keys.push('client.admin_password_hash');
+    for (const key of keys) {
+      await this.prisma.systemConfig.upsert({
+        where: { key },
+        create: { key, value: hash },
+        update: { value: hash },
+      });
+    }
+  }
+
+  /** 店长 / 老板忘记旧密码时直接重设（必须已经用店长 / 老板账号登录）。 */
+  async resetClientAdminPassword(studioId: string | null | undefined, newPassword: string): Promise<void> {
+    if (!newPassword || newPassword.length < 4) throw new BadRequestException('新密码至少 4 位');
+    const hash = this.clientAdminHash(newPassword);
+    const keys = [this.clientAdminConfigKey(studioId)];
+    if (!studioId) keys.push('client.admin_password_hash');
+    for (const key of keys) {
+      await this.prisma.systemConfig.upsert({
+        where: { key },
+        create: { key, value: hash },
+        update: { value: hash },
+      });
+    }
   }
   async resetPasswordByIdNumber(username: string, idNumber: string, newPassword: string): Promise<void> {
     if (!username?.trim() || !idNumber?.trim() || !newPassword?.trim()) {
@@ -510,8 +569,6 @@ export interface JwtPayload {
 }
 
 /**
- * 哪些角色要「单点登录」（新登录把旧的顶掉）。
- * 老板 2026-10-01：管理 / 客服顶号；**陪玩不顶** —— 陪玩在打单，
- * 被别的机器登一下就掉线会直接打断接单（老板定的规矩）。
+ * 2026-10-30 老板定稿：所有账号（含陪玩）都只能一台电脑在线；
+ * 新电脑登录会顶掉旧电脑。
  */
-const MANAGED_ROLES: UserRole[] = [UserRole.OWNER, UserRole.ADMIN, UserRole.CS];

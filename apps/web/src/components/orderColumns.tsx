@@ -19,7 +19,7 @@ import {
   orderCustomerWechat,
   cleanRoomCode,
   orderDispatchTypeLabel,
-  orderUrgencyText,
+  orderStatusLabel,
 } from '../constants/orderFields';
 import { OutcomeSuffix, outcomeSuffixText } from './OrderOutcome';
 import { describeTransfer, transferList } from './OrderTransferNote';
@@ -121,7 +121,7 @@ export function buildOrderColumns({
       key: 'status',
       width: W('orderStatus', FIELD_WIDTH.orderStatus),
       render: (_: unknown, o: any) => {
-        const label = orderStatusConfig[o.status]?.label || o.status;
+        const label = orderStatusLabel(o);
         // 池子里超时没人抢、已退回流转失败明细的单：状态本身看不出来，直接写成红字「无人接」（3 个字）。
         // 判定只有一份（constants/orderFields.ts 的 isOrderStuck）：客服已经接手的单
         // （直添登记 directAdd / 记过添加情况 contactStatus）不算「无人接」，按它自己的状态走
@@ -138,8 +138,11 @@ export function buildOrderColumns({
         // 状态列只有 46px（3 个字），线上 / 桥接单的「· 待反馈」放不下会被省略号吃掉，
         // 所以把结果也拼进 title —— 鼠标停在状态上照样能看到「已被抢 · 待反馈」（老板 2026-09-30）。
         const suffix = isCompanion ? '' : outcomeSuffixText(o);
+        const workWechat = o.customFields?.csWorkWechatName || o.customFields?.workWechatName || '';
+        const cultivated = o.customFields?.cultivatedFromOrderId ? ' · 来自工作微信客户' : '';
+        const statusTitle = `${label}${suffix}${workWechat ? ` · 工作微信：${workWechat}` : ''}${cultivated}`;
         return (
-          <div style={CELL_ONE_LINE} title={`${label}${suffix}`}>
+          <div style={CELL_ONE_LINE} title={statusTitle}>
             <span style={{ color: ORDER_STATUS_TEXT_COLOR[o.status] || TEXT.heading }}>{label}</span>
             {!isCompanion && o.poolScope === 'ONLINE_FIRST' && (
               <span
@@ -178,6 +181,14 @@ export function buildOrderColumns({
       key: 'dispatchType',
       width: W('dispatchType', FIELD_WIDTH.dispatchType),
       render: (_: unknown, o: any) => {
+        // 直添客户不是「入池」，也没派给任何陪玩，不能显示成入池单。
+        if (o?.customFields?.directAdd === true && !o?.companionId) {
+          return (
+            <div style={CELL_ONE_LINE} title="管理端直添客户：只加到工作微信，没有进抢单池、没有派单">
+              <span style={{ color: TEXT.tertiary }}>直接添加</span>
+            </div>
+          );
+        }
         const label = orderDispatchTypeLabel(o);
         // 认不出来的值（老数据 / 新加的枚举）宁可留空，也不把英文原文打到界面上
         if (!label) return <div style={CELL_ONE_LINE} />;
@@ -214,18 +225,14 @@ export function buildOrderColumns({
       },
     },
     {
-      title: ORDER_FIELD_LABELS.amount,
+      title: '金额',
       key: 'amount',
       width: W('amount', FIELD_WIDTH.amount),
       render: (_: unknown, o: any) => {
-        const urgencyText = orderUrgencyText(o);
         const money = orderAmountText(o);
         return (
-          <div style={CELL_ONE_LINE} title={`${money} · ${urgencyText}`}>
+          <div style={CELL_ONE_LINE} title={money}>
             <Text strong>{money}</Text>
-            <span style={{ ...CELL_SUB_TEXT, color: o.customFields?.urgency === 'later' ? SEMANTIC.infoDeep : TEXT.tertiary }}>
-              {urgencyText}
-            </span>
           </div>
         );
       },
@@ -287,6 +294,21 @@ export function buildOrderColumns({
         },
       },
       {
+        title: ORDER_FIELD_LABELS.workWechat,
+        key: 'workWechat',
+        width: W('workWechat', 112),
+        render: (_: unknown, o: any) => {
+          if (isCompanion) return <Text type="secondary">-</Text>;
+          const name = o.customFields?.csWorkWechatName || o.customFields?.workWechatName || '';
+          if (!name) return <Text type="secondary">-</Text>;
+          return (
+            <div style={CELL_ONE_LINE} title={`归属工作微信：${name}`}>
+              {name}
+            </div>
+          );
+        },
+      },
+      {
         title: ORDER_FIELD_LABELS.customerNickname,
         key: 'customerNickname',
         width: W('customerNickname', FIELD_WIDTH.customerNickname),
@@ -330,8 +352,22 @@ export function buildOrderColumns({
         // 二维码小图跟在后面
         render: (_: unknown, o: any) => {
           const cf = o.customFields || {};
+          // 已经加到客服工作微信的客户：不再把原始微信号直接摊在订单列表里，
+          // 微信这一格统一用红字提示，避免客服/陪玩重复去加。
+          const csWorkWechatName = String(cf.csWorkWechatName || '').trim();
+          if (isCompanion && csWorkWechatName) {
+            return (
+              <div
+                style={{ ...CELL_ONE_LINE, color: SEMANTIC.dangerMid, fontWeight: 600 }}
+                title={`已添加到客服工作微信${csWorkWechatName ? `：${csWorkWechatName}` : ''}`}
+              >
+                已加客服工作微信
+              </div>
+            );
+          }
           const bits = [
             orderCustomerWechat(o),
+            cf.customerWechatRemark ? `微信备注:${cf.customerWechatRemark}` : '',
             cf.customerYy ? 'YY:' + cf.customerYy : '',
             cf.customerPlatformAccount ? 'KOOK:' + cf.customerPlatformAccount : '',
             cf.customerRoomCode ? `${ORDER_FIELD_LABELS.roomCode}:${cleanRoomCode(cf.customerRoomCode)}` : '',
@@ -387,7 +423,8 @@ export function buildOrderColumns({
       // 管理端用收窄后的 studio（66px，把宽度让给「客户账号」）；陪玩端保持 studioCompanion（84px）
       width: isCompanion ? FIELD_WIDTH.studioCompanion : W('studio', FIELD_WIDTH.studio),
       render: (_: unknown, o: any) => {
-        const name = o.companion?.user?.username || '未接单';
+        const name = o.companion?.user?.username
+          || (o?.customFields?.directAdd === true ? '未派单' : '未接单');
         const co = o.coCompanion?.user?.username;
         // 订单上的 studioId 是发布方；两者不一致就是桥接工作室接的单（本店自己的工作室名不用重复写）
         const studio = o.companion?.studio;

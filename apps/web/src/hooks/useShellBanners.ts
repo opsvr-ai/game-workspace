@@ -5,7 +5,7 @@
  *   - UrgentOrderPopup 的 urgentOrder / urgentGrabbed；
  *   - 搭档邀请：partnerInvites（共享 store）/ partnerInviteOpen / 3 秒清过期；
  *   - 订单转让：transferReqs / 30 分钟过期清理 / 断线重连补拉 / 同意·拒绝；
- *   - 主进程横幅：onOrderPoolFocus（跳到抢单池并高亮）、onBannerAction（打开转让/订单/报账/池子/聊天）、
+ *   - 主进程横幅：onOrderPoolFocus（跳到抢单池并高亮）、onBannerAction（打开转让/订单/业绩/池子/聊天）、
  *     onBannerFsAdapted（全屏打游戏时自动改成只响提示音）。
  *
  * 轮询间隔（3000ms）、API 调用、事件名、文案全部沿用原值。

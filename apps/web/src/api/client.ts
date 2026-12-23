@@ -261,6 +261,9 @@ export const authApi = {
   setClientAdminPassword(oldPassword: string, newPassword: string) {
     return http.put<ApiResponse<null>>('/auth/client-admin-password', { oldPassword, newPassword });
   },
+  resetClientAdminPassword(newPassword: string) {
+    return http.post<ApiResponse<null>>('/auth/client-admin-password/reset', { newPassword });
+  },
   getClientAdminPasswordHash() {
     return http.get<ApiResponse<{ hash: string }>>('/auth/client-admin-password');
   },

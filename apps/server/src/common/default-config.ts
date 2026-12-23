@@ -50,6 +50,7 @@ export const DEFAULT_CONFIGS: Record<string, any> = {
   // 只留备注必填，让他们自己填，因为很多奇奇怪怪的原因，如果乱写管理端给驳回就行了」）——
   // 原来的 options.outcome_fail_reasons 已整条移除，原因 = 接单方自己填的备注（存 Order.outcomeReason）。
   'traffic.account_types': ['抖音', '小红书', '视频号', '快手', '咸鱼', 'B站'],
+  'traffic.phone_numbers': [],
   'traffic.account_columns': [
     { key: 'type', label: '平台', custom: false },
     { key: 'code', label: '编号', custom: false },
@@ -236,6 +237,12 @@ export const DEFAULT_CONFIGS: Record<string, any> = {
   //   业绩达标的人最低也是中等马。填 0 = 关掉这条硬线。
   'excellence.excellent_threshold': 85,
   'excellence.middle_tier_threshold': 60,
+  'customer_profit.jimi_baseline': 35,
+  'customer_profit.jueju_baseline': 30,
+  'customer_profit.middle_threshold': 60,
+  'customer_profit.top_threshold': 80,
+  'customer_profit.duration_gap_threshold_hours': 1,
+  'customer_profit.duration_gap_deduct_per_hour': 5,
   'excellence.revenue_floor': 5200,
   'excellence.battle_screenshot_bonus': 1,
   // 战绩图加分上限（老板 2026-10-04）：传图不能无限刷「综合分 / 排行榜」；

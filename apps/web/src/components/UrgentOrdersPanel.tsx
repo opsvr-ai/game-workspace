@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Card, Input, Modal, Select, Space, Typography} from 'antd';
+import { Button, Card, Input, Modal, Select, Space, Tag, Typography } from 'antd';
 import { message } from '../utils/feedback';
 import { ordersApi } from '../api/orders';
 import { companionsApi } from '../api/companions';
@@ -12,6 +12,8 @@ import { TEXT, SEMANTIC } from '../styles/tokens';
 interface Props {
   onDispatch?: (item: any) => void;
   onGotoFollowup?: () => void;
+  /** 失败/待处理条数回传给父级，用来给「订单池流转失败明细」标签做红色提醒 */
+  onCountChange?: (count: number) => void;
 }
 
 /** 说明列里的短时间（09-27 04:14）：完整时间放 title 里悬停看 */
@@ -28,7 +30,7 @@ const fmtShort = (v: string) => {
  * 现在和订单管理用的是同一张表（components/OrderTable.tsx）：
  * 一格一行、列和表头上下对齐、状态只用彩色文字，退回时间 / 派了几次 / 添加情况收在「退回情况」列里。
  */
-const UrgentOrdersPanel: React.FC<Props> = ({ onDispatch, onGotoFollowup }) => {
+const UrgentOrdersPanel: React.FC<Props> = ({ onDispatch, onGotoFollowup, onCountChange }) => {
   const [items, setItems] = useState<any[]>([]);
   const [workWechats, setWorkWechats] = useState<any[]>([]);
   const [contactOrder, setContactOrder] = useState<any>(null);
@@ -39,7 +41,9 @@ const UrgentOrdersPanel: React.FC<Props> = ({ onDispatch, onGotoFollowup }) => {
   const load = async () => {
     try {
       const { data } = await ordersApi.urgent();
-      setItems(data.data || []);
+      const list = data.data || [];
+      setItems(list);
+      onCountChange?.(list.length);
     } catch {}
   };
 
@@ -84,6 +88,8 @@ const UrgentOrdersPanel: React.FC<Props> = ({ onDispatch, onGotoFollowup }) => {
   // 同上（2026-09-28）：这一页也是派单管理里的独立标签页，空的就整页白板太吓人，
   // 一律保留标题 + 表头 + 「暂无」提示。
   const shown = search ? items.filter((r) => orderMatchesSearch(r, search)) : items;
+  // 这一页里真正「没人抢、退回来」的单：标题旁边常驻红标，避免店长/客服漏看。
+  const unacceptedCount = items.filter((r) => r.poolExpired || r.status === 'PENDING').length;
 
   // 这一页特有的「这一单现在什么情况」：加了没有 / 退回了 / 派了几次 / 谁发的能不能处理
   const contactStateOf = (r: any) => {
@@ -136,6 +142,11 @@ const UrgentOrdersPanel: React.FC<Props> = ({ onDispatch, onGotoFollowup }) => {
           }}
         >
           <div style={{ fontWeight: 600 }}>订单池流转失败明细</div>
+          {unacceptedCount > 0 && (
+            <Tag color="red" style={{ marginInlineEnd: 0, fontWeight: 600 }}>
+              无人接 {unacceptedCount} 单
+            </Tag>
+          )}
           <Input.Search
             placeholder={ORDER_SEARCH_PLACEHOLDER}
             value={search}

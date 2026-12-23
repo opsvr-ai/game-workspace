@@ -1,3 +1,4 @@
+import AutoFilterTable from '../../components/AutoFilterTable';
 // craftsman-ignore: TS001,TS002
 import React, { useEffect, useState } from 'react';
 import { Card, Table, Tag, Typography, Row, Col, Statistic, Spin } from 'antd';
@@ -98,7 +99,7 @@ const CsWechatFlowPage: React.FC = () => {
                     />
                   </Col>
                 </Row>
-                <Table
+                <AutoFilterTable
                   rowKey="id"
                   size="small"
                   dataSource={w.orders}
@@ -115,3 +116,4 @@ const CsWechatFlowPage: React.FC = () => {
 };
 
 export default CsWechatFlowPage;
+

@@ -10,7 +10,7 @@ const { Text } = Typography;
 interface Props {
   /** 收款码图片地址；没传过就是空 */
   url?: string | null;
-  /** 谁的码（「童祥瑞 的报账微信码」） */
+  /** 谁的码（「童祥瑞 的业绩微信码」） */
   who?: string;
   /** 按钮样式：link（表格里）/ default（卡片里） */
   variant?: 'link' | 'default';
@@ -30,7 +30,7 @@ const fmtDay = (v?: string | null) => {
 
 /**
  * 「点开这个码，拿手机扫一扫」（老板 2026-09-29）：
- * 财务在报账 / 支取 / 发工资的列表里点一下，直接弹出一张大图 —— 拿手机微信扫就走人，
+ * 财务在业绩 / 支取 / 发工资的列表里点一下，直接弹出一张大图 —— 拿手机微信扫就走人，
  * 不用再去群里翻陪玩发过的截图。
  */
 const PayoutQrScan: React.FC<Props> = ({ url, who, variant = 'link', label = '收款码', updatedAt }) => {
@@ -44,7 +44,7 @@ const PayoutQrScan: React.FC<Props> = ({ url, who, variant = 'link', label = '�
         size="small"
         icon={<QrcodeOutlined />}
         disabled={!hasQr}
-        title={hasQr ? '点开扫码转账' : '这个陪玩还没上传报账微信码'}
+        title={hasQr ? '点开扫码转账' : '这个陪玩还没上传业绩微信码'}
         onClick={() => setOpen(true)}
       >
         {label}
@@ -61,13 +61,13 @@ const PayoutQrScan: React.FC<Props> = ({ url, who, variant = 'link', label = '�
         width={460}
         centered
         destroyOnClose
-        title={`${who ? who + ' ' : ''}报账微信码`}
+        title={`${who ? who + ' ' : ''}业绩微信码`}
       >
         {url ? (
           <div style={{ textAlign: 'center' }}>
             <img
               src={url}
-              alt="报账微信码"
+              alt="业绩微信码"
               style={{
                 width: 360,
                 height: 360,
@@ -89,7 +89,7 @@ const PayoutQrScan: React.FC<Props> = ({ url, who, variant = 'link', label = '�
             )}
           </div>
         ) : (
-          <EmptyState description="这个陪玩还没上传报账微信码（陪玩端 → 报账系统 → 我的报账微信码）" />
+          <EmptyState description="这个陪玩还没上传业绩微信码（陪玩端 → 业绩系统 → 我的业绩微信码）" />
         )}
       </Modal>
     </>

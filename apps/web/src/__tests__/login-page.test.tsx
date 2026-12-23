@@ -18,7 +18,7 @@ describe('登录页冒烟（不连后端）', () => {
         <LoginPage />
       </MemoryRouter>,
     );
-    expect(screen.getByText('陪玩管理系统')).toBeInTheDocument();
+    expect(screen.getByText('蠢驴电竞')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('姓名')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('密码')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /登\s*录/ })).toBeInTheDocument();

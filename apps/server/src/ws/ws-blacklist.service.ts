@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import { PrismaService } from '../prisma/prisma.service';
 import { logger } from '../common/logger';
 import { resolveCompanionOverrides, resolveStudioBlacklistEnabled } from '../common/blacklist-switch';
+import { getServiceTiming } from '../common/service-timing';
 
 /**
  * 「黑名单下发音义层」——原 ws.gateway.ts 的 blacklist outbound 段。
@@ -33,6 +34,8 @@ export interface WhitelistEntry {
 @Injectable()
 export class WsBlacklistService {
   private runtime: WsBlacklistRuntime | null = null;
+  /** 结束服务保护期的重推定时器（每个陪玩一个）。 */
+  private graceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   /** 各店「黑名单是否生效」的短缓存，见 isStudioBlacklistEnabled()。 */
   private studioBlacklistCache = new Map<string, { at: number; value: boolean }>();
@@ -183,7 +186,34 @@ export class WsBlacklistService {
         where: { studioId, status },
         select: { processName: true },
       });
-      const blacklist = statusEntries.map((s) => ({ processName: s.processName, processPath: null }));
+      let blacklist = statusEntries.map((s) => ({ processName: s.processName, processPath: null }));
+      // 结束服务后的保护期：3 分钟内不管切空闲、切娱乐、还是准备开下一单，都不下发杀进程名单。
+      const lastEnded = await this.prisma.orderSession
+        .findFirst({
+          where: {
+            status: 'DONE',
+            endedAt: { not: null },
+            OR: [{ companionId }, { coCompanionId: companionId }],
+          },
+          orderBy: { endedAt: 'desc' },
+          select: { endedAt: true, parentOrder: { select: { studioId: true } } },
+        })
+        .catch(() => null);
+      if (lastEnded?.endedAt) {
+        const timing = await getServiceTiming(this.prisma, lastEnded.parentOrder?.studioId ?? studioId);
+        const graceMs = timing.bufferMs - (Date.now() - new Date(lastEnded.endedAt).getTime());
+        if (graceMs > 0) {
+          blacklist = [];
+          if (!this.graceTimers.has(companionId)) {
+            const timer = setTimeout(() => {
+              this.graceTimers.delete(companionId);
+              void this.pushCurrentBlacklist(companionId, studioId, true).catch(() => {});
+            }, graceMs + 50);
+            timer.unref?.();
+            this.graceTimers.set(companionId, timer);
+          }
+        }
+      }
       const whitelist = await this.prisma.processWhitelist.findMany({
         where: { studioId },
         select: { processName: true },
