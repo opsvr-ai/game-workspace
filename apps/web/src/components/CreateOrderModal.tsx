@@ -287,7 +287,7 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
         message.success('订单信息已更新');
       } else {
         await ordersApi.create(payload);
-        message.success(customerPreFill ? '已开始服务' : directAddMode ? '客户已加入「工作微信客户」' : '订单已发布');
+        message.success(customerPreFill ? '已开始服务' : directAddMode ? '已登记到工作微信客户（未发单，陪玩端看不到）' : '订单已发布');
       }
       skipDraftSaveRef.current = true;
       clearDraft(draftKey);
@@ -331,11 +331,11 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
       title={
         <div>
           <div style={{ fontSize: 18, fontWeight: 750, color: TEXT.primary }}>
-            {editingOrder ? '修改订单信息' : directAddMode ? '添加到工作微信' : '发布订单'}
+            {editingOrder ? '修改订单信息' : directAddMode ? '添加到工作微信（仅登记，不发单）' : '发布订单'}
           </div>
-          <div style={{ fontSize: 12, color: TEXT.secondary, fontWeight: 400, marginTop: 3 }}>
+          <div style={{ fontSize: 12, color: directAddMode ? SEMANTIC.warningDeep : TEXT.secondary, fontWeight: 400, marginTop: 3 }}>
             {directAddMode
-              ? '先把客户加到工作微信，等客户要打时再发布订单'
+              ? '只保存到工作微信客户台账，不会生成正式订单，陪玩端看不到；客户要打时请在台账里点「直接派单」，或回去点「发布订单」。'
               : '填写客户信息、派单方式和金额，发布后客服/陪玩会收到通知'}
           </div>
         </div>
@@ -350,7 +350,7 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
         onClose();
       }}
       confirmLoading={loading}
-      okText={editingOrder ? '保存修改' : customerPreFill ? '开始服务' : directAddMode ? '添加到工作微信' : '发布'}
+      okText={editingOrder ? '保存修改' : customerPreFill ? '开始服务' : directAddMode ? '仅登记，不发单' : '发布'}
       cancelText="取消"
       destroyOnClose
       width={820}

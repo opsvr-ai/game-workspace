@@ -142,6 +142,30 @@ const CSDispatchView: React.FC = () => {
   const [dispatchPrefill, setDispatchPrefill] = useState<any>(null);
   const [directAddMode, setDirectAddMode] = useState(false);
   const [dispatchSourceOrderId, setDispatchSourceOrderId] = useState<string | null>(null);
+
+  // 2026-12-24 小红书自动获客线索：带资料跳派单 → 自动打开弹窗并预填客户信息（游戏/时长/模式/金额由客服自己填）
+  useEffect(() => {
+    const applyLeadDraft = () => {
+      try {
+        const raw = localStorage.getItem('xhsLeadDraft');
+        if (!raw) return;
+        const d = JSON.parse(raw);
+        if (!d || !d.customerId) return;
+        localStorage.removeItem('xhsLeadDraft');
+        const mode = d.__mode === 'wechat';
+        delete d.__mode;
+        setEditingOrder(null);
+        setDispatchPrefill(d);
+        setDirectAddMode(mode);
+        setModalOpen(true);
+      } catch (_) {
+        /* 草稿坏了就忽略 */
+      }
+    };
+    if (String(window.location.pathname).endsWith('/dispatch')) applyLeadDraft();
+    window.addEventListener('xhs-lead-draft-ready', applyLeadDraft);
+    return () => window.removeEventListener('xhs-lead-draft-ready', applyLeadDraft);
+  }, []);
   const [selectedCompanion, setSelectedCompanion] = useState<Personnel | null>(null);
   // 派单池的搜索：客户微信 / 小红书账号 / 来源平台 / 昵称 / 客户编号 / 游戏名……一个框全搜
   // （老板 2026-09-27 要求）。
@@ -560,28 +584,38 @@ const CSDispatchView: React.FC = () => {
   if (isLeadGroup) {
     return (
       <div>
-        <Space style={{ marginBottom: 12 }}>
-          <Button
-            icon={React.createElement(PlusOutlined)}
-            onClick={() => {
-              setDirectAddMode(false);
-              setEditingOrder(null);
-              setModalOpen(true);
-            }}
-          >
-            发布订单
-          </Button>
-          <Button
-            type="primary"
-            icon={React.createElement(PlusOutlined)}
-            onClick={() => {
-              setDirectAddMode(true);
-              setEditingOrder(null);
-              setModalOpen(true);
-            }}
-          >
-            添加到工作微信
-          </Button>
+        <Space align="start" wrap style={{ marginBottom: 12 }}>
+          <div>
+            <Button
+              type="primary"
+              icon={React.createElement(PlusOutlined)}
+              onClick={() => {
+                setDirectAddMode(false);
+                setEditingOrder(null);
+                setModalOpen(true);
+              }}
+            >
+              发布订单
+            </Button>
+            <div style={{ fontSize: 11, color: TEXT.tertiary, marginTop: 4 }}>
+              发给陪玩的正式订单走这里：发布后进入抢单池 / 派给指定陪玩
+            </div>
+          </div>
+          <div>
+            <Button
+              icon={React.createElement(PlusOutlined)}
+              onClick={() => {
+                setDirectAddMode(true);
+                setEditingOrder(null);
+                setModalOpen(true);
+              }}
+            >
+              添加到工作微信（不发单）
+            </Button>
+            <div style={{ fontSize: 11, color: SEMANTIC.warningDeep, marginTop: 4 }}>
+              仅登记到工作微信客户，不会生成订单，陪玩端看不到
+            </div>
+          </div>
         </Space>
         <CsConvertedPanel
           refreshSignal={customerRefresh}
@@ -637,17 +671,21 @@ const CSDispatchView: React.FC = () => {
                   <Space align="start">
                     {canLead && (
                       <>
-                    <Button icon={React.createElement(PlusOutlined)} onClick={() => { setDirectAddMode(false); setEditingOrder(null); setModalOpen(true); }}>
-                      发布订单
-                    </Button>
-                    {/* 老板 2026-09-29：客服养客的入口要显眼 —— 客户现在不打、先把微信加上的，
-                        全部走这里登记（只进「工作微信客户」，不发单、不打扰陪玩）。 */}
                     <div>
-                      <Button type="primary" icon={React.createElement(PlusOutlined)} onClick={() => { setDirectAddMode(true); setEditingOrder(null); setModalOpen(true); }}>
-                        添加到工作微信
+                      <Button type="primary" icon={React.createElement(PlusOutlined)} onClick={() => { setDirectAddMode(false); setEditingOrder(null); setModalOpen(true); }}>
+                        发布订单
                       </Button>
                       <div style={{ fontSize: 11, color: TEXT.tertiary, marginTop: 4 }}>
-                        客户还没决定打、先加上微信的走这里：只进工作微信客户，不打扰陪玩
+                        发给陪玩的正式订单走这里：发布后进入抢单池 / 派给指定陪玩
+                      </div>
+                    </div>
+                    {/* 客户现在不打、先加微信的走这里：只进「工作微信客户」，不发单、不打扰陪玩 */}
+                    <div>
+                      <Button icon={React.createElement(PlusOutlined)} onClick={() => { setDirectAddMode(true); setEditingOrder(null); setModalOpen(true); }}>
+                        添加到工作微信（不发单）
+                      </Button>
+                      <div style={{ fontSize: 11, color: SEMANTIC.warningDeep, marginTop: 4 }}>
+                        仅登记到工作微信客户，不会生成订单，陪玩端看不到
                       </div>
                     </div>
                       </>
