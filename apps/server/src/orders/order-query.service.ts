@@ -102,11 +102,16 @@ export class OrderQueryService {
       // 或过了自动放行时间才出现；一旦放行立即可见，不再排段位。
       // （客服 / 店长的派单工作台一直看得见，只是这一列会带「线上→线下」的标记。）
       const onlineFirstOrder = o.poolScope === PoolScope.ONLINE_FIRST;
-      const ownOfflineOrder = !!studioId && o.studioId === studioId && studioType !== 'RENTAL';
+      const ownStudioOrder = !!studioId && o.studioId === studioId;
+      const ownOfflineOrder = ownStudioOrder && studioType !== 'RENTAL';
       if (onlineFirstOrder && ownOfflineOrder) {
         if (isCompanion && !visibleToOwnOffline(o, onlineFirstReleaseMinutes, now)) return false;
         return true;
       }
+      // 本店客服 / 店长在派单工作台看自己店发出的单：不论本店是线下工作室还是线上俱乐部，
+      // 都立刻可见（否则线上俱乐部客服刚点完「直接派单」，自己的订单池要等 online_delay 5 分钟
+      // 才看得到，只剩底部记录里一条「待派单」）。陪玩端仍按下面的段位 / 线上延迟规则。
+      if (ownStudioOrder && !isCompanion) return true;
       const waited = now - new Date(o.createdAt).getTime();
       let delay: number;
       if (!studioId) {
@@ -212,7 +217,11 @@ export class OrderQueryService {
       .filter((o) => {
         const cf = (o.customFields as any) || {};
         // 客服已经处理过、或判定流转失败的单不再展示（和上面的可抢列表口径一致）。
-        return !cf.poolHandled && !cf.poolExpired;
+        if (cf.poolHandled || cf.poolExpired) return false;
+        // 没有陪玩接过的取消单（例如刚发布又取消、从没人抢）不算「今天已抢走的单」，
+        // 否则灰色历史里会被写成「已被其他陪玩抢走」，误导陪玩和客服。
+        if (!o.companionId && !o.coCompanionId) return false;
+        return true;
       })
       .map((o) => ({
         ...o,

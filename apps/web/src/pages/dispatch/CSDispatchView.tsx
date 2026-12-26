@@ -549,6 +549,9 @@ const CSDispatchView: React.FC = () => {
       const seen = new Set<string>();
       setDispatchRecords(
         all.filter((o: any) => {
+          // 「抢单记录」只能放已经被陪玩接走的单；待派单 / 没人接 / 取消未接的单属于上面的
+          // 订单池或流转失败明细，不能混进历史记录（否则刚发布的单会显示成「待派单」历史）。
+          if (!o.companionId && !o.coCompanionId) return false;
           const at = new Date(o.grabbedAt || o.createdAt).getTime();
           if (at < start.getTime() || at >= end.getTime()) return false;
           // 抢单记录只留“抢首单”：续单/复购不在这里重复刷屏。
