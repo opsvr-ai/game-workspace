@@ -1,7 +1,7 @@
 // craftsman-ignore: TS001,TS003
 // 工作记录截图：服务期间每拍一张就后台上传（留本地直到成功），避免蓝屏/崩溃后整段证据丢失。
 // 上传失败自动保留本地，下一张/结束时重试；服务结束后再补传剩余文件并生成合并长图。
-import { desktopCapturer, app } from 'electron';
+import { desktopCapturer, app, screen } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { store } from './store';
@@ -47,9 +47,38 @@ function log(msg: string) {
   } catch {}
 }
 
-/** JPEG 近全黑检测（压缩后极小视为黑屏） */
-function isBlack(jpeg: Buffer): boolean {
-  return jpeg.length < captureConfig.blackJpegKb * 1024;
+/**
+ * 黑屏 / 看不清的截图检测（不再只看压缩后大小）：
+ * 锁屏、息屏、全屏独占游戏抓不到画面时，JPEG 可能仍有三五十 KB，但整张图又暗又平。
+ * 这里用缩略图像素判断平均亮度和亮像素占比；正常较暗的游戏界面（有明显文字/场景对比）不会误判。
+ */
+function looksUnreadable(image: any, jpeg: Buffer): boolean {
+  if (!jpeg.length) return true;
+  try {
+    if (typeof image.isEmpty === 'function' && image.isEmpty()) return true;
+    const small = image.resize({ width: 64, height: 36 });
+    const bmp: Buffer = small.toBitmap();
+    if (!bmp || bmp.length < 4) return true;
+    let sum = 0;
+    let bright = 0;
+    let count = 0;
+    for (let i = 0; i + 2 < bmp.length; i += 4) {
+      const b = bmp[i];
+      const g = bmp[i + 1];
+      const r = bmp[i + 2];
+      const lum = 0.114 * b + 0.587 * g + 0.299 * r;
+      sum += lum;
+      if (lum >= 40) bright += 1;
+      count += 1;
+    }
+    if (!count) return true;
+    const mean = sum / count;
+    const brightRatio = bright / count;
+    // 整张图平均亮度低于 20（0-255），或者又暗（<36）又几乎没有亮像素（<3%），视为不可用
+    return mean < 20 || (mean < 36 && brightRatio < 0.03);
+  } catch {
+    return jpeg.length < captureConfig.blackJpegKb * 1024;
+  }
 }
 
 function fmtName(d: Date): string {
@@ -65,14 +94,28 @@ async function takeShot(): Promise<void> {
       types: ['screen'],
       thumbnailSize: { width: 1280, height: 720 },
     });
-    const primary = sources[0];
+    // 多屏时固定优先抓 Windows 主显示器；desktopCapturer 的 sources 顺序不保证第一个就是主屏，
+    // 之前抓到的副屏如果息屏/关闭，整张截图就是黑的。
+    let primaryDisplayId = '';
+    try {
+      primaryDisplayId = String(screen.getPrimaryDisplay().id);
+    } catch { /* 非图形环境兜底 */ }
+    const primary =
+      sources.find((s: any) => String(s.display_id || '') === primaryDisplayId && primaryDisplayId) ||
+      sources[0];
     if (!primary || !primary.thumbnail) {
       log('no screen source');
       return;
     }
     const jpeg = primary.thumbnail.toJPEG(60);
-    const black = isBlack(jpeg);
-    // 本地保存：文件名 = 实际截图时间；黑屏加 _black 后缀
+    if (!jpeg.length) {
+      // 空 buffer 不能再写成本地 0 字节 .jpg（旧逻辑会把它当正常截图上传）
+      log('empty thumbnail, skip');
+      return;
+    }
+    const black = looksUnreadable(primary.thumbnail, jpeg);
+
+    // 本地保存：文件名 = 实际截图时间；黑屏/看不清加 _black 后缀
     const dir = localDir(sessionId);
     fs.mkdirSync(dir, { recursive: true });
     const name = fmtName(new Date()).replace('.jpg', black ? '_black.jpg' : '.jpg');
@@ -252,12 +295,20 @@ async function flushUploadForOnce(sid: string): Promise<void> {
 
     for (const f of files) {
       const buf = fs.readFileSync(path.join(dir, f));
+      if (!buf.length) {
+        fs.unlinkSync(path.join(dir, f)); // 空文件直接清理，重试也没用
+        continue;
+      }
       const form = new FormData();
-      form.append('file', new Blob([buf], { type: 'image/jpeg' }), f);
-      // 文件名即实际截图时间 → 提取 captureTime 一并上报
-      const ts = f.replace('_black.jpg', '').replace('.jpg', '').replace('_', ' ') + ':00';
-      form.append('captureTime', ts);
+      // 文本字段必须在 file 之前 append：multer 只有在文件流之前才能拿到 req.body；
+      // 以前 file 先 append，captureTime/blackScreen 根本传不到文件名回调，黑屏标记和真实拍摄时间都被丢了。
+      const baseName = f.replace(/_black\.jpg$/, '.jpg').replace(/\.jpg$/, '');
+      const sep = baseName.indexOf('_');
+      const localDate = sep > 0 ? baseName.slice(0, sep) : baseName;
+      const localTime = sep > 0 ? baseName.slice(sep + 1).replace(/-/g, ':') : '00:00:00';
+      form.append('captureTime', `${localDate} ${localTime}`);
       form.append('blackScreen', f.includes('_black') ? 'true' : 'false');
+      form.append('file', new Blob([buf], { type: 'image/jpeg' }), f);
       try {
         const res = await fetch(`${getServerUrl()}/api/sessions/${sid}/screenshots`, {
           method: 'POST',

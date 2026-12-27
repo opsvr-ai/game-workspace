@@ -23,7 +23,7 @@ import { UserRole } from '@chunlv/shared';
 import type { ApiResponse } from '@chunlv/shared';
 import { diskStorage } from 'multer';
 import { extname, join } from 'path';
-import { existsSync, mkdirSync, unlinkSync } from 'fs';
+import { existsSync, mkdirSync, unlinkSync, renameSync } from 'fs';
 import type { Request } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
 import { CompositeService } from './composite.service';
@@ -40,8 +40,52 @@ function timeToFileName(ts: string): string {
   // 客户端传 "2026-08-13 08:00:35" 或 ISO；转成文件名安全格式
   const d = new Date(ts);
   if (isNaN(d.getTime())) return null as any;
+  return fileNameOfDate(d);
+}
+
+/** 按服务器本地时间生成文件名（与旧文件名一致，便于排序） */
+function fileNameOfDate(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.jpg`;
+}
+
+/**
+ * 兼容客户端各种时间格式，以及旧客户端把时间放进文件名（originalname）的情况：
+ *  - "2026-12-28 00:39:21"
+ *  - "2026-12-28 00-39-21:00"（旧客户端错误分隔符）
+ *  - "2026-12-28_00-39-21.jpg" / "..._black.jpg"（原始文件名）
+ *  - ISO 带 Z / 时区偏移
+ * 之前 new Date 解析失败时，服务端会当成「当前时间」，既可能绕过结束会话的迟到检查，也会把补传的旧图命名成现在。
+ */
+function parseCaptureDate(raw: any, originalName?: string): Date | null {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  const tryParse = (s: string): Date | null => {
+    const text = s.trim();
+    if (!text) return null;
+    if (/Z$|[+-]\d{2}:?\d{2}$/.test(text)) {
+      const d = new Date(text);
+      return Number.isFinite(d.getTime()) ? d : null;
+    }
+    const m = text.match(/^(\d{4})-(\d{2})-(\d{2})[ T_](\d{2})[-:](\d{2})[-:](\d{2})/);
+    if (m) {
+      const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
+      return Number.isFinite(d.getTime()) ? d : null;
+    }
+    const d = new Date(text);
+    return Number.isFinite(d.getTime()) ? d : null;
+  };
+  if (typeof value === 'string') {
+    const parsed = tryParse(value);
+    if (parsed) return parsed;
+  }
+  if (originalName) {
+    const m = originalName.match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})/);
+    if (m) {
+      return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
+    }
+    return tryParse(originalName);
+  }
+  return null;
 }
 
 @Controller()
@@ -109,17 +153,38 @@ export class SessionShotsController {
     }
     if (!file) throw new BadRequestException('未收到文件');
 
+    // 照片的真实拍摄时间：优先读取客户端 captureTime；旧客户端传了坏格式就退回原始文件名中的时间
+    const shotAt = parseCaptureDate(req.body?.captureTime, file.originalname) || new Date();
     // 已结束的会话只接受「当时拍下的迟到补传」，不接受结束之后继续截的图。
     if (session.status === 'DONE' && session.endedAt) {
-      const raw = req.body?.captureTime;
-      const shotAt = raw ? new Date(Array.isArray(raw) ? raw[0] : raw) : new Date();
-      if (Number.isFinite(shotAt.getTime()) && shotAt.getTime() > session.endedAt.getTime() + 5 * 60 * 1000) {
+      if (shotAt.getTime() > session.endedAt.getTime() + 5 * 60 * 1000) {
         cleanup();
         throw new GoneException('会话已结束，不能继续上传截图');
       }
     }
 
-    // 补传场景：会话已结束时收到迟到截图 → 重建长图；若之前因 0 截图标红，重新分析
+    // 黑屏/不可用判定：客户端标记 + 服务端按像素亮度再判一次（旧客户端只按文件大小判断，会漏掉深蓝条纹图）
+    const rawBlack = Array.isArray(req.body?.blackScreen) ? req.body.blackScreen[0] : req.body?.blackScreen;
+    const clientBlack = rawBlack === true || ['true', '1', 'yes'].includes(String(rawBlack ?? '').toLowerCase());
+    const quality = await this.composite.classifyShot(file.path);
+    const isBlack = clientBlack || quality.black;
+
+    // 统一用真实拍摄时间命名；黑屏/不可用加 _black 后缀，后续长图跳过、异常统计也能认出来
+    let finalName = file.filename;
+    try {
+      const canonical = fileNameOfDate(shotAt).replace(/\.jpg$/, isBlack ? '_black.jpg' : '.jpg');
+      const target = join(join(file.path, '..'), canonical);
+      if (target !== file.path) {
+        if (existsSync(target)) unlinkSync(target);
+        renameSync(file.path, target);
+      }
+      finalName = canonical;
+    } catch {
+      // 极端文件系统错误时保留 multer 已保存的位置，不阻断上传
+      finalName = file.filename;
+    }
+
+    // 补传场景：会话已结束时收到迟到截图 → 重建长图（黑屏图会被跳过）；若之前因 0 截图标红，重新分析
     if (session.status === 'DONE') {
       const compositeUrl = await this.composite.buildComposite(id);
       const update: any = { compositeUrl: compositeUrl || undefined };
@@ -130,7 +195,7 @@ export class SessionShotsController {
       await this.prisma.orderSession.update({ where: { id }, data: update });
     }
 
-    return { code: 200, message: 'ok', data: { url: `/uploads/session-shots/${id}/${file.filename}` } };
+    return { code: 200, message: 'ok', data: { url: `/uploads/session-shots/${id}/${finalName}`, black: isBlack } };
   }
 
   /** 结束会话：生成合并长图 + 基线分析标记 */
@@ -393,7 +458,11 @@ export class SessionShotsController {
     return {
       code: 200,
       message: 'ok',
-      data: sessions.map((s) => ({ ...s, shotCount: this.composite.countShots(s.id) })),
+      data: sessions.map((s) => {
+        const shotCount = this.composite.countShots(s.id);
+        const blackShotCount = this.composite.countBlackShots(s.id);
+        return { ...s, shotCount, blackShotCount, validShotCount: Math.max(0, shotCount - blackShotCount) };
+      }),
     };
   }
 

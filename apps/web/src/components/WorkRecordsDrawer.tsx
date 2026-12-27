@@ -14,6 +14,8 @@ interface WorkRecord {
   flagged?: string | null;
   compositeUrl?: string | null;
   shotCount?: number;
+  blackShotCount?: number;
+  validShotCount?: number;
   duration: number;
   startedAt?: string;
   endedAt?: string;
@@ -89,6 +91,14 @@ const WorkRecordsDrawer: React.FC<Props> = ({ open, companionId, companionName, 
                     {r.flagged === 'red' ? '🔴 异常' : r.flagged === 'yellow' ? '🟡 可疑' : '正常'}
                   </Tag>
                   {r.shotCount === 0 && <Tag color="red">无工作记录</Tag>}
+                  {Number(r.blackShotCount || 0) > 0 && (
+                    <Tag color="volcano" title="黑屏/不可用的截图文件保留用于核查，但已从下面的长图中跳过">
+                      黑屏/不可用 {r.blackShotCount} 张（长图已跳过）
+                    </Tag>
+                  )}
+                  {r.shotCount != null && (
+                    <Text type="secondary">有效截图 {r.validShotCount ?? r.shotCount} / {r.shotCount} 张</Text>
+                  )}
                   <Text strong>{r.parentOrder?.gameName}</Text>
                   <Text type="secondary">客户 {r.parentOrder?.customer?.customerCode || '未知'}</Text>
                   <Text type="secondary">
@@ -107,7 +117,7 @@ const WorkRecordsDrawer: React.FC<Props> = ({ open, companionId, companionName, 
                     style={{ maxWidth: '100%' }}
                   />
                 ) : (
-                  <Text type="secondary">暂无合并长图（服务未结束时无截图）</Text>
+                  <Text type="secondary">暂无合并长图（没有可用的清晰截图；黑屏/不可用图已跳过）</Text>
                 )}
               </List.Item>
             )}
