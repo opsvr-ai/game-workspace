@@ -15,6 +15,30 @@ import type { ApiResponse } from '@chunlv/shared';
 import * as fs from 'fs';
 import * as os from 'os';
 import { execSync } from 'child_process';
+import { createHash } from 'crypto';
+import { join } from 'path';
+
+// 更新整包指纹：客户端下载/复用缓存前必须核对，避免半截包、损坏包被反复拿去解压失败，
+// 导致看门狗每隔 30 分钟把客户端杀掉重拉、右下角留下成堆已退出的托盘图标。
+let companionZipHashCache: { mtimeMs: number; size: number; sha256: string } | null = null;
+function companionZipSha256(): string | undefined {
+  try {
+    const file = join(process.cwd(), '..', '..', 'uploads', 'chunlv-latest.zip');
+    const st = fs.statSync(file);
+    if (
+      companionZipHashCache &&
+      companionZipHashCache.mtimeMs === st.mtimeMs &&
+      companionZipHashCache.size === st.size
+    ) {
+      return companionZipHashCache.sha256;
+    }
+    const sha256 = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    companionZipHashCache = { mtimeMs: st.mtimeMs, size: st.size, sha256 };
+    return sha256;
+  } catch {
+    return undefined;
+  }
+}
 
 /** 同一台机器两次「去更新」叫号之间的最小间隔。 */
 const UPDATE_PUSH_COOLDOWN_MS = 10 * 60 * 1000;
@@ -211,7 +235,12 @@ export class AgentController {
   // Public: companion calls this on startup (no auth needed)
   @Get('version')
   async getVersion(): Promise<ApiResponse<unknown>> {
-    const data = await this.agentService.getLatestVersion();
+    const data: any = await this.agentService.getLatestVersion();
+    // 只有下载地址指向陪玩端整包时才附带指纹（客服客户端走另一条更新通道，不认这个字段）
+    if (String(data?.downloadUrl || '').includes('/api/agent/download/latest') || String(data?.downloadUrl || '').includes('chunlv-latest.zip')) {
+      const sha256 = companionZipSha256();
+      if (sha256) data.sha256 = sha256;
+    }
     return { code: 200, message: 'ok', data };
   }
 

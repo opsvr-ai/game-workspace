@@ -31,14 +31,14 @@ const serviceName = "SystemHelper"
 const exitEventName = `Global\ChunlvExitRequested`
 
 // 服务自身版本。排查某台机器的看门狗是新是旧，看日志里这一行就行。
-const serviceBuild = "2026-10-28.1"
+const serviceBuild = "2026-12-30.1"
 
 // 自更新用的构建号：这两个字符串会被原样编进二进制里，
 // 运行中的服务直接读「旁边那份 SystemHelper.exe」的字节，看它的构建号是不是比自己大——
 // 比解析 PE 版本资源简单，也不会因为客户端包里带的还是老版本而把自己降级回有 bug 的旧版。
-const serviceBuildNumber = "2026102801"
+const serviceBuildNumber = "2026123001"
 
-var buildTagLiteral = "CHUNLV_WATCHDOG_BUILD=2026102801" // 必须与 serviceBuildNumber 一致
+var buildTagLiteral = "CHUNLV_WATCHDOG_BUILD=2026123001" // 必须与 serviceBuildNumber 一致
 
 // 陪玩端的安装位置（老机器的习惯，别动顺序）。
 var companionSearchPaths = []string{
@@ -259,6 +259,7 @@ var (
 	clientPID          uint32 // the PID we launched — only this one counts
 	restartCount       int32
 	lastRestartWindow  int64
+	watchedPid         int32
 	launchBackoffUntil int64
 	launching          int32
 	stopping           int32
@@ -1055,17 +1056,58 @@ func downloadZipTo(url, dest string) error {
 	return os.Rename(tmp, dest)
 }
 
-// resolveZip 给出一份「已经躺在本地、可以直接解压」的更新包。
+// verifyZipPackage 完整读取压缩包内每个文件并校验 CRC（不写盘）。
+// 用于在杀客户端 / 覆盖安装之前确认更新包真的可用：以前只看文件大小 >10MB，坏包也会被拿去解压，
+// 解压失败后又重拉客户端，形成每 30 分钟一轮的闪退循环和托盘幽灵图标。
+func verifyZipPackage(zipPath string) error {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return fmt.Errorf("open zip: %w", err)
+	}
+	defer zr.Close()
+	files := 0
+	for _, zf := range zr.File {
+		if zf.FileInfo().IsDir() {
+			continue
+		}
+		rc, err := zf.Open()
+		if err != nil {
+			return fmt.Errorf("open %s: %w", zf.Name, err)
+		}
+		_, cerr := io.Copy(io.Discard, rc)
+		rc.Close()
+		if cerr != nil {
+			return fmt.Errorf("verify %s: %w", zf.Name, cerr)
+		}
+		files++
+	}
+	if files == 0 {
+		return fmt.Errorf("zip has no files")
+	}
+	return nil
+}
+
+// resolveZip 给出一份「已经躺在本地、通过 CRC 校验、可以直接解压」的更新包；本地包坏了就删掉重新下载。
 func resolveZip(url, localPath string) (string, error) {
 	if localPath != "" {
 		if fi, err := os.Stat(localPath); err == nil && fi.Size() > 10<<20 {
-			return localPath, nil
+			if verr := verifyZipPackage(localPath); verr == nil {
+				return localPath, nil
+			} else {
+				safeWarn(fmt.Sprintf("local package %s is corrupt (%v) — removing and downloading a fresh copy", localPath, verr))
+				_ = os.Remove(localPath)
+			}
 		}
 		safeWarn(fmt.Sprintf("local package %s unusable — downloading instead", localPath))
 	}
 	dest := filepath.Join(updateSignalDir, "update-download.zip")
+	_ = os.Remove(dest)
 	if err := downloadZipTo(url, dest); err != nil {
 		return "", err
+	}
+	if err := verifyZipPackage(dest); err != nil {
+		_ = os.Remove(dest)
+		return "", fmt.Errorf("downloaded package is corrupt: %w", err)
 	}
 	return dest, nil
 }
@@ -1861,8 +1903,6 @@ func checkForUpdate(installDir string) {
 		return
 	}
 	safeInfo(fmt.Sprintf("Update signal received (version=%s)", req.Version))
-	killAllClientProcesses()
-	time.Sleep(2 * time.Second)
 	// 解压到客户端「当前实际安装目录」（installDir 来自 findClient 返回的 clientPath）。
 	// 不要写死「陪玩管理」目录：老机器可能装在「蠢驴电竞 / @chunlvcompanion-electron」，
 	// 写死会把新版装到另一个目录，老目录那份坏客户端照样被 findClient 拉起来。
@@ -1870,13 +1910,11 @@ func checkForUpdate(installDir string) {
 	if destDir == "" {
 		destDir = defaultClientDir(clientPath)
 	}
+	// 先验证整包（CRC）再杀客户端：坏缓存/下载损坏时把客户端继续留着，别反复杀掉重拉。
 	zip, err := resolveZip(req.URL, req.LocalPath)
 	if err != nil {
-		safeErr(fmt.Sprintf("update download failed: %v — keeping the current install", err))
+		safeErr(fmt.Sprintf("update download failed: %v — keeping the current install and running client", err))
 		reportDiag("update-failed", serviceStateDiag(fmt.Sprintf("version=%s\nerror=%v", req.Version, err)))
-		clientPID = 0
-		clientPath = ""
-		maybeLaunchClient()
 		return
 	}
 	// 再挡一道：老客户端写的信号里没有 kind（上面那关拦不到），那就看整包内容 ——
@@ -1885,11 +1923,11 @@ func checkForUpdate(installDir string) {
 	if pk := zipProductKind(zip); pk != "" && pk != kindOfClientPath(destDir) {
 		safeErr(fmt.Sprintf("refusing %s package for %s install dir %s", pk, kindOfClientPath(destDir), destDir))
 		reportDiag("update-refused-wrong-product", serviceStateDiag(fmt.Sprintf("packageKind=%s\ndestDir=%s\nversion=%s", pk, destDir, req.Version)))
-		clientPID = 0
-		clientPath = ""
-		maybeLaunchClient()
 		return
 	}
+	// 更新包已校验通过，才退出当前客户端并覆盖安装（保留原有退出后重拉流程）
+	killAllClientProcesses()
+	time.Sleep(2 * time.Second)
 	exe, err := applyUpdateAtomic(destDir, zip, req.Version)
 	if err != nil {
 		// 安装目录还是更新前那一份，客户端照样拉得起来（顶多是旧版），机器不会变砖。
@@ -2223,6 +2261,41 @@ func launchClient() {
 
 // maybeLaunchClient starts a launch in the background so the service control
 // loop is never blocked by kill/launch operations or crash-loop backoff.
+
+var clientExitCh = make(chan uint32, 8)
+
+// ensureExitWatcher 给当前客户端 PID 挂一个「进程退出即唤醒」的等待器。
+//
+// 这是从比心 LaunchDaemon 学来的做法：不用固定间隔轮询，而是用
+// WaitForSingleObject 阻塞等客户端进程句柄——进程一退出，内核立刻唤醒，
+// 主循环马上接管/重启，把恢复时间从「最多 5 秒」压到「毫秒级」。
+// 每个 PID 只挂一个 watcher；watcher 自己退出时把 watchedPid 清回 0。
+func ensureExitWatcher(pid uint32) {
+	if pid == 0 {
+		return
+	}
+	if atomic.LoadInt32(&watchedPid) == int32(pid) {
+		return
+	}
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+	if err != nil {
+		return
+	}
+	if !atomic.CompareAndSwapInt32(&watchedPid, 0, int32(pid)) {
+		windows.CloseHandle(h)
+		return
+	}
+	go func(pid uint32, h windows.Handle) {
+		defer windows.CloseHandle(h)
+		windows.WaitForSingleObject(h, windows.INFINITE)
+		atomic.CompareAndSwapInt32(&watchedPid, int32(pid), 0)
+		select {
+		case clientExitCh <- pid:
+		default:
+		}
+	}(pid, h)
+}
+
 func maybeLaunchClient() {
 	if atomic.LoadInt32(&stopping) != 0 {
 		return
@@ -3037,6 +3110,26 @@ func (s *watchdogService) Execute(args []string, r <-chan svc.ChangeRequest, sta
 				}
 			}
 
+			if atomic.LoadInt32(&suppressLaunch) == 0 {
+				ensureExitWatcher(clientPID)
+			}
+
+		case pid := <-clientExitCh:
+			if atomic.LoadInt32(&stopping) != 0 {
+				continue
+			}
+			safeWarn(fmt.Sprintf("Exit watcher fired for client pid %d — immediate supervision", pid))
+			if !isClientRunning() {
+				if p := findAnyClientPID(); p != 0 {
+					clientPID = p
+					safeInfo(fmt.Sprintf("Adopted live client pid=%d after watcher event", p))
+				} else {
+					maybeLaunchClient()
+				}
+			} else {
+				ensureExitWatcher(clientPID)
+			}
+
 		case c := <-r:
 			switch c.Cmd {
 			case svc.Interrogate:
@@ -3180,6 +3273,17 @@ func runForeground() {
 		maybeLaunchClient()
 	}
 
+	go func() {
+		for pid := range clientExitCh {
+			log.Printf("Exit watcher fired for client pid %d — immediate supervision", pid)
+			if !isClientRunning() {
+				maybeLaunchClient()
+			} else {
+				ensureExitWatcher(clientPID)
+			}
+		}
+	}()
+
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 
@@ -3204,6 +3308,8 @@ func runForeground() {
 		if !isClientRunning() {
 			log.Println("Client gone — relaunching...")
 			maybeLaunchClient()
+		} else {
+			ensureExitWatcher(clientPID)
 		}
 	}
 }

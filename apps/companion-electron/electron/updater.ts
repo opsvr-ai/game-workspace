@@ -6,7 +6,8 @@ import { logger } from './logger';
 import * as fs from 'fs';
 import * as path from 'path';
 import { execFile } from 'child_process';
-import { startUpdateSpin, stopUpdateSpin, restoreTrayTooltip, updateTrayTooltip } from './tray';
+import { createHash } from 'crypto';
+import { startUpdateSpin, stopUpdateSpin, restoreTrayTooltip, updateTrayTooltip, destroyTray } from './tray';
 import { SHELL_BRAND } from './role-policy';
 
 // 更新信号：陪玩端（普通权限）写入，SystemHelper 服务（系统权限）轮询并执行下载解压。
@@ -100,18 +101,58 @@ function stageUpdate(version: string, localPath: string): void {
   }
 }
 
-/** 这一版是不是已经备好货了（标记在 + 包还在 + 不像半个文件）。 */
-function stagedPackageReady(version: string, fallbackZip: string): boolean {
+/** 流式计算文件 SHA-256（128MB 整包只占 1MB 缓冲，不把文件整份读进内存）。 */
+function sha256File(filePath: string): string | null {
+  let fd: number | null = null;
+  try {
+    const hash = createHash('sha256');
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(1024 * 1024);
+    let n = 0;
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) hash.update(buf.subarray(0, n));
+    return hash.digest('hex');
+  } catch {
+    return null;
+  } finally {
+    if (fd != null) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+
+/** 这一版是不是已经备好货了（标记在 + 包还在 + 包指纹对得上）。 */
+function stagedPackageReady(version: string, fallbackZip: string, expectedSha256 = ''): boolean {
   if (!version) return false;
   const staged = readStagedUpdate();
   if (!staged || staged.version !== version) return false;
   const zip = staged.localPath || fallbackZip;
   try {
     const st = fs.statSync(zip);
-    return st.isFile() && st.size > 1_000_000;
+    if (!st.isFile() || st.size <= 1_000_000) return false;
   } catch {
     return false;
   }
+  // 关键修复（2026-12-30）：以前只检查缓存包 >1MB，坏包会一直被当作「已备好」反复交给看门狗解压，
+  // 解压失败 → 看门狗杀进程重拉 → 每 30 分钟一轮，右下角堆满已退出的托盘图标。
+  // 现在用服务端提供的整包 SHA-256 核对；不一致立即删掉坏缓存并清掉重试冷却，下一轮重新下载。
+  if (expectedSha256) {
+    const actual = sha256File(zip);
+    if (!actual || actual.toLowerCase() !== expectedSha256.toLowerCase()) {
+      logger.warn('Staged update zip is corrupt — removing cache and forcing a fresh download', {
+        version,
+        zip,
+        expectedSha256: expectedSha256.slice(0, 12),
+        actualSha256: actual ? actual.slice(0, 12) : 'unreadable',
+      });
+      try { fs.rmSync(zip, { force: true }); } catch { /* ignore */ }
+      clearStagedUpdate();
+      store.set('updateAttemptVersion', '');
+      store.set('updateAttemptAt', 0);
+      store.set('updateAttemptFrom', '');
+      return false;
+    }
+  }
+  return true;
 }
 
 // 本机看门狗「守谁」：装机时写下的身份（陪玩端 install --client=companion、客服端 --client=cs）。
@@ -371,7 +412,12 @@ async function mayApplyUpdateNow(
   return true;
 }
 
-async function performUpdate(downloadUrl: string, version = ''): Promise<void> {
+async function performUpdate(downloadUrl: string, version = '', expectedSha256 = ''): Promise<void> {
+  const localDir = 'C:\\ProgramData\\chunlv';
+  const localZip = path.join(localDir, 'update.zip');
+  // 先校验本地缓存的整包（坏包会在这里被删掉并清掉 30 分钟冷却，马上重新下载）。
+  // 以前先看 sameVersionTriedRecently → 坏包缓存连校验都没做就被再次交给看门狗，形成死循环。
+  const havePackage = stagedPackageReady(version, localZip, expectedSha256);
   // 同一个版本刚下过、本机版本却还是旧的（说明上一轮没真的装上去）→ 这一轮先别再下 123MB。
   // 等版本变了或过了 SAME_VERSION_RETRY_MS 再来，把「反复重下」这条死循环掐死。
   if (sameVersionTriedRecently(version)) {
@@ -381,10 +427,6 @@ async function performUpdate(downloadUrl: string, version = ''): Promise<void> {
     });
     return;
   }
-  const localDir = 'C:\\ProgramData\\chunlv';
-  const localZip = path.join(localDir, 'update.zip');
-  // 上一轮在接单时已经把这一版的包下好了 → 不用再下 123MB，等空闲直接装。
-  const havePackage = stagedPackageReady(version, localZip);
   // 从这一轮开始就算「正在更新」：网页点接单/娱乐会提示「正在更新」。
   pushClientUpdateState({ updating: true, version, percent: 0, phase: havePackage ? 'installing' : 'downloading' });
   // 接单中也可以静默下载：限速 10MB/s，低占用；真正换版仍然等这单结束，
@@ -415,6 +457,14 @@ async function performUpdate(downloadUrl: string, version = ''): Promise<void> {
     try {
       fs.mkdirSync(localDir, { recursive: true });
       await downloadZipWithProgress(downloadUrl, localZip, setUpdateProgress);
+      // 下载完成后立刻核对整包指纹，损坏/被截断的包绝不交给看门狗，也不落备货标记。
+      if (expectedSha256) {
+        const actual = sha256File(localZip);
+        if (!actual || actual.toLowerCase() !== expectedSha256.toLowerCase()) {
+          try { fs.rmSync(localZip, { force: true }); } catch { /* ignore */ }
+          throw new Error(`更新包校验失败（下载内容损坏）：expected=${expectedSha256.slice(0, 12)} actual=${actual ? actual.slice(0, 12) : 'unreadable'}`);
+        }
+      }
       setUpdateProgress(100);
       // 记下「这一版已经备好货」：即使现在正在接单，下一轮 / 下次开机也能直接装，不用重下。
       stageUpdate(version, localZip);
@@ -440,7 +490,7 @@ async function performUpdate(downloadUrl: string, version = ''): Promise<void> {
       pushClientUpdateState({ updating: true, phase: 'installing' });
       signalUpdate(downloadUrl, undefined, version);
       rememberUpdateAttempt(version);
-      setTimeout(() => { app.exit(0); }, 800);
+      setTimeout(() => { destroyTray(); app.exit(0); }, 800);
       return;
     }
     await releaseUpdateSlot(serverUrl, token);
@@ -472,7 +522,7 @@ async function performUpdate(downloadUrl: string, version = ''): Promise<void> {
   // 装不成功就至少 30 分钟内不再重复下这一版。
   rememberUpdateAttempt(version);
   // 交给看门狗(SystemHelper，系统权限)解压重启，全程不弹 UAC
-  setTimeout(() => { app.exit(0); }, 800);
+  setTimeout(() => { destroyTray(); app.exit(0); }, 800);
 }
 
 /**
@@ -515,7 +565,7 @@ export async function checkForUpdates(): Promise<void> {
       return;
     }
 
-    const { version: latestVersion, downloadUrl } = json.data;
+    const { version: latestVersion, downloadUrl, sha256 } = json.data;
 
     // 这个版本在这台机器上装坏过（看门狗已回滚 + 拉黑）：别再下了，
     // 否则每 30 分钟白下 128MB，还要被看门狗反复回滚。
@@ -547,7 +597,7 @@ export async function checkForUpdates(): Promise<void> {
       ? downloadUrl
       : `${serverUrl}${downloadUrl}`;
 
-    await performUpdate(fullDownloadUrl, latestVersion);
+    await performUpdate(fullDownloadUrl, latestVersion, typeof sha256 === 'string' ? sha256 : '');
   } catch (err: any) {
     logger.warn('Update check failed (non-fatal)', { error: err.message });
   } finally {
@@ -679,7 +729,7 @@ async function downloadAndInstallWithRedirects(
 
   // Cleanup and restart
   try { fs.unlinkSync(installerPath); } catch { /* ignore */ }
-  app.relaunch();
+  destroyTray(); app.relaunch();
   app.exit(0);
 }
 
@@ -697,14 +747,18 @@ export async function handleUpdateCommand(downloadUrl?: string, pushedVersion?: 
       : `${serverUrl}/api/agent/download/latest`;
     // 远程推送也得先看清推的是哪一版：这台机器上装坏过、已经拉黑的版本不装。
     let version = pushedVersion || '';
-    if (!version) {
-      try {
-        const res = await fetch(`${serverUrl}/api/agent/version`);
-        const json = (await res.json()) as any;
-        version = json?.data?.version || '';
-      } catch {
-        /* 版本号拿不到就照老样子装，看门狗那边还会再拦一道 */
+    let sha256 = '';
+    // 版本号可能由服务端带过来，但整包指纹统一向 /agent/version 取（带缓存的，开销很小）。
+    try {
+      const res = await fetch(`${serverUrl}/api/agent/version`);
+      const json = (await res.json()) as any;
+      const latestVersion = String(json?.data?.version || '');
+      if (!version) version = latestVersion;
+      if (latestVersion && latestVersion === version && typeof json?.data?.sha256 === 'string') {
+        sha256 = json.data.sha256;
       }
+    } catch {
+      /* 版本号拿不到就照老样子装，看门狗那边还会再拦一道；有指纹时一定要校验 */
     }
     if (isVersionBlocked(version)) {
       logger.warn('Pushed version is blocked on this machine, skip', { version });
@@ -726,8 +780,9 @@ export async function handleUpdateCommand(downloadUrl?: string, pushedVersion?: 
     const staggerMs = Math.floor(Math.random() * 5_000);
     await new Promise((resolve) => setTimeout(resolve, staggerMs));
     logger.info('Update command received, downloading...', { url, version });
-    await performUpdate(url, version);
+    await performUpdate(url, version, sha256);
   } catch (err: any) {
     logger.error('Update command failed', { error: err.message });
   }
 }
+

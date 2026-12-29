@@ -9,7 +9,7 @@ import { getServerUrl } from './config';
 import { logger } from './logger';
 import { connectWebSocket, disconnectWebSocket, emitStatus, onWsEvent, isConnected } from './websocket';
 import { handleUpdateCommand, checkForUpdates, getClientUpdateState } from './updater';
-import { createTray, setTrayReloadHandler, updateTrayRole } from './tray';
+import { createTray, destroyTray, setTrayReloadHandler, updateTrayRole } from './tray';
 import { PAGE_BUSY_PROBE, decidePageReload } from './reload-policy';
 import {
   SHELL_BRAND,
@@ -2771,6 +2771,7 @@ app.whenReady().then(() => {
       }
       await signalAuthorizedExit();
       isQuitting = true;
+      destroyTray();
       app.quit();
     },
   });
@@ -2797,6 +2798,7 @@ app.whenReady().then(() => {
       // 10 分钟内连续崩两次：这台机器的 GPU 路径不稳，切软件渲染并重启整个客户端。
       try { store.set('disableGpu', true); } catch {}
       logger.warn('Renderer crashed repeatedly, relaunch with software rendering');
+      destroyTray();
       app.relaunch();
       app.exit(0);
       return;
@@ -2804,6 +2806,7 @@ app.whenReady().then(() => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.reload();
     } else {
+      destroyTray();
       app.relaunch();
       app.exit(0);
     }
@@ -2941,6 +2944,9 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {});
+app.on('before-quit', () => {
+  destroyTray();
+});
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {

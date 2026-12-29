@@ -65,6 +65,21 @@ export function createTray(opts: TrayOptions): Tray | null {
   return created;
 }
 
+/** 退出前显式销毁托盘图标：应用更新/重启时干净移除，避免 Windows 通知区域留下已退出进程的幽灵图标。 */
+export function destroyTray(): void {
+  if (spinTimer) {
+    clearInterval(spinTimer);
+    spinTimer = null;
+  }
+  if (tray) {
+    try {
+      tray.removeAllListeners();
+      tray.destroy();
+    } catch { /* 窗口已销毁 / 系统托盘已退出时忽略 */ }
+    tray = null;
+  }
+}
+
 /** 注入「重新加载页面」的回调（掉线兜底页旁边的手动重试入口，来自客服端外壳）。 */
 export function setTrayReloadHandler(handler: (() => void) | null): void {
   onReloadCallback = handler;
