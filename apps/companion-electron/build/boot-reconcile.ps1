@@ -1,4 +1,4 @@
-﻿# 蠢驴电竞 · 开机自愈脚本（SYSTEM 计划任务每次开机跑一次）
+# 蠢驴电竞 · 开机自愈脚本（SYSTEM 计划任务每次开机跑一次）
 #
 # 老板 2026-10-18：「不论你怎么弄，开机全部能按照顺序清理、安装、更新到最新版即可。」
 # 顺序固定为：等网络 → 停看门狗 → 杀旧客户端 → 清理旧目录/快捷方式/自启/卸载残留
@@ -183,11 +183,19 @@ function Ensure-WatchdogAndClient {
       Write-Log '看门狗服务缺失且本机没有 SystemHelper.exe（等下次安装包修复）'
     }
   }
+  # 绝不在这里 Start-Process 客户端：本脚本由 ChunlvBootReconcile 计划任务以 SYSTEM 身份在会话 0 运行，
+  # 直接 Start-Process 会把「陪玩管理.exe」起成 SYSTEM 会话 0 的后台幽灵进程：
+  # 桌面上看不见窗口、右下角没有托盘图标、截图也只能抓到黑屏。
+  # 看门狗 SystemHelper 是系统服务，会通过 launchInUserSession 把客户端拉进当前登录用户的桌面会话；
+  # 刚 Start-Service 时它可能还没开始第一轮扫描，这里只等它把可见会话里的客户端拉起来（拉不起来也交它下一轮）。
   if (Test-Path -LiteralPath $TargetExe) {
-    if (-not (Get-Process -Name '陪玩管理' -ErrorAction SilentlyContinue)) {
-      Start-Process -FilePath $TargetExe | Out-Null
-      Write-Log '客户端没在跑，已按最新安装目录拉起'
+    $deadline = (Get-Date).AddSeconds(25)
+    while ((Get-Date) -lt $deadline) {
+      $visible = Get-Process -Name '陪玩管理', '蠢驴电竞' -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -ne 0 } | Select-Object -First 1
+      if ($visible) { break }
+      Start-Sleep -Milliseconds 500
     }
+    Write-Log '客户端由看门狗按登录用户会话拉起（本脚本不直接启动，避免 SYSTEM 会话 0 幽灵进程）'
   }
 }
 

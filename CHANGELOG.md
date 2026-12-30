@@ -11,6 +11,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **开机自愈脚本误把客户端拉成 SYSTEM 会话 0 幽灵进程，右下角没有托盘图标（2026-12-31）。**
+  - 根因：`ChunlvBootReconcile` 计划任务以 SYSTEM 在会话 0 运行 `boot-reconcile.ps1`，脚本里 `Start-Process 陪玩管理.exe` 把客户端起成 SYSTEM 会话 0 进程，桌面上不可见、托盘无图标、截图容易抓到黑屏；看门狗随后又把它当存活客户端接管，不会纠正到用户桌面会话。
+  - 修复 `apps/companion-electron/build/boot-reconcile.ps1`：脚本只启动看门狗服务，不再直接启动客户端，由看门狗服务的 `launchInUserSession` 在登录用户的交互会话中拉起。已同步云端 `/uploads/boot-reconcile.ps1`（存量机器下次开机自动更新），并已把老板电脑的会话 0 实例重启到交互会话 1。
+
 - **右下角托盘堆满「陪玩管理」幽灵图标：损坏更新包导致每 30 分钟重启一轮（2026-12-30，客户端 v1.0.20261230 + 看门狗 2026123001 + 服务端 + 网页 v1476）。**
   - 根因：客户端把 `C:\ProgramData\chunlv\update.zip` 缓存当成「已备好」，只检查大于 1MB，不校验内容；包损坏后看门狗每次都先杀掉全部客户端进程再解压失败，再重拉旧版，约每 30 分钟循环一次，Windows 通知区域因此留下成堆已退出进程的托盘图标。
   - 服务端 `/api/agent/version` 增加整包 `sha256`；客户端下载后和复用缓存前都校验 SHA-256，坏包自动删除并重新下载，不再交给看门狗；更新/重启前显式销毁托盘图标。
