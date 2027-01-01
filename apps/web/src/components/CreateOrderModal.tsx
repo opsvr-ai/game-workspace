@@ -61,6 +61,8 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
   //    是别处传进来的数据，回填会跟它打架。
   const [restoredDraft, setRestoredDraft] = useState(false);
   const skipDraftSaveRef = useRef(false);
+  // 每次打开弹窗 / 切换登记与发单模式，旧的上传回调都失效，避免迟到响应把上一张二维码又塞回来。
+  const qrUploadSeqRef = useRef(0);
   const draftKey =
     editingOrder || customerPreFill || initialValues
       ? null
@@ -73,6 +75,19 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
     setBusy(id, true);
     return () => clearBusy(id);
   }, [open, userId]);
+
+  // 每次打开 / 关闭 / 切换「添加到工作微信 ↔ 发布订单」都清空上一轮的二维码。
+  // 之前 customerWechatQr 是独立 state，发布成功只 form.resetFields() 没清它，
+  // 所以刚登记完的客户二维码会在下一次「发布订单」里继续显示，新单也可能被误以为带着旧码。
+  useEffect(() => {
+    qrUploadSeqRef.current += 1;
+    setUploading(false);
+    setCustomerWechatQr('');
+    if (!open) {
+      setRoomCodeOnly(false);
+      setRestoredDraft(false);
+    }
+  }, [open, draftKey]);
 
   // 重开弹窗：把上次没发出去的草稿捡回来。只有「被刷新打掉」才会走到这里 ——
   // 主动点取消 / 发布成功都会把草稿清掉，免得把上一单的客户信息带进下一单。
@@ -88,7 +103,7 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
       return;
     }
     form.setFieldsValue(saved);
-    if (typeof saved.customerWechatQr === 'string') setCustomerWechatQr(saved.customerWechatQr);
+    setCustomerWechatQr(typeof saved.customerWechatQr === 'string' ? saved.customerWechatQr : '');
     setRestoredDraft(true);
   }, [open, draftKey, form]);
 
@@ -137,6 +152,8 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
 
   useEffect(() => {
     if (open && customerPreFill) {
+      // 预填新单不接受上一轮残留的二维码
+      setCustomerWechatQr('');
       form.setFieldsValue({
         type: customerPreFill.type || 'NEW',
         gameName: customerPreFill.gameName || '三角洲行动',
@@ -158,7 +175,7 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
   useEffect(() => {
     if (open && initialValues) {
       form.setFieldsValue(initialValues);
-      if (initialValues.customerWechatQr) setCustomerWechatQr(initialValues.customerWechatQr);
+      setCustomerWechatQr(initialValues.customerWechatQr || '');
     }
   }, [open, initialValues, form]);
 
@@ -205,19 +222,22 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
   }, [open, editingOrder]);
 
   const uploadCustomerWechatQr = async (file: File) => {
+    const uploadSeq = qrUploadSeqRef.current;
     setUploading(true);
     try {
       const fd = new FormData();
       fd.append('file', file);
       const res = await http.post('/upload/screenshot', fd);
+      // 上传途中弹窗已关闭 / 已切到别的单：丢弃迟到结果，绝不把旧二维码画到新单上。
+      if (uploadSeq !== qrUploadSeqRef.current) return false;
       const url = res.data?.data?.url || res.data?.url || '';
       setCustomerWechatQr(url);
       form.setFieldsValue({ customerWechatQr: url });
       message.success('二维码已上传');
     } catch {
-      message.error('上传失败');
+      if (uploadSeq === qrUploadSeqRef.current) message.error('上传失败');
     } finally {
-      setUploading(false);
+      if (uploadSeq === qrUploadSeqRef.current) setUploading(false);
     }
     return false;
   };
@@ -292,6 +312,8 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
       skipDraftSaveRef.current = true;
       clearDraft(draftKey);
       form.resetFields();
+      setCustomerWechatQr('');
+      setUploading(false);
       onClose();
       onCreated();
     } catch (e: any) {
@@ -347,6 +369,8 @@ const CreateOrderModal: React.FC<Props> = ({ open, onClose, onCreated, userId, d
         skipDraftSaveRef.current = true;
         clearDraft(draftKey);
         form.resetFields();
+        setCustomerWechatQr('');
+        setUploading(false);
         onClose();
       }}
       confirmLoading={loading}

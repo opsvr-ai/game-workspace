@@ -11,6 +11,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **「添加到工作微信」上传的客户二维码残留到下一次「发布订单」（2027-01-02，网页 v1477）。**
+  - 根因：`CreateOrderModal` 的二维码预览用独立 state `customerWechatQr`，登记/发布成功或取消时只清空了表单字段，没有清这份 state；紧接着点「发布订单」打开同一个弹窗时，还把上一张二维码显示出来，容易误以为带进了新单。
+  - 修复：每次打开/关闭弹窗、在「添加到工作微信」和「发布订单」之间切换、以及切换预填/编辑对象时都重置二维码预览和上传状态；上传回调加序号校验，关闭弹窗后才完成的旧上传不会把上一张码塞回来；草稿恢复、编辑回显仍按当前单自己的二维码显示。
+
 - **开机自愈脚本误把客户端拉成 SYSTEM 会话 0 幽灵进程，右下角没有托盘图标（2026-12-31）。**
   - 根因：`ChunlvBootReconcile` 计划任务以 SYSTEM 在会话 0 运行 `boot-reconcile.ps1`，脚本里 `Start-Process 陪玩管理.exe` 把客户端起成 SYSTEM 会话 0 进程，桌面上不可见、托盘无图标、截图容易抓到黑屏；看门狗随后又把它当存活客户端接管，不会纠正到用户桌面会话。
   - 修复 `apps/companion-electron/build/boot-reconcile.ps1`：脚本只启动看门狗服务，不再直接启动客户端，由看门狗服务的 `launchInUserSession` 在登录用户的交互会话中拉起。已同步云端 `/uploads/boot-reconcile.ps1`（存量机器下次开机自动更新），并已把老板电脑的会话 0 实例重启到交互会话 1。
