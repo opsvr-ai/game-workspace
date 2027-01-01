@@ -69,6 +69,16 @@ export function shouldStartCapture(role: unknown): boolean {
   return isCompanionRole(role);
 }
 
+/**
+ * 设置 → 电脑清理（扫描残留 / 隔离 / 深度清理 / 媒体清理）。
+ * 清理的是操作者自己这台电脑：陪玩本人就应该能直接用，不需要店长代点；
+ * 店长 / 老板在店里电脑上仍可用；客服账号不开放这个本机清理能力。
+ */
+export function canUseLocalCleanup(role: unknown): boolean {
+  const r = normalizeShellRole(role);
+  return r === 'COMPANION' || r === 'ADMIN' || r === 'OWNER';
+}
+
 /** 托盘里的「切换状态」子菜单只给陪玩；对客服是纯噪音。 */
 export function shouldShowStatusTray(role: unknown): boolean {
   return isCompanionRole(role);

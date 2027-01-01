@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   SHELL_BRAND,
+  canUseLocalCleanup,
   isCompanionRole,
   isStaffRole,
   normalizeShellRole,
@@ -54,6 +55,17 @@ describe('normalizeShellRole —— 网页传什么都只能落到 5 个值之�
 });
 
 describe('角色 → 能力开关', () => {
+  it('电脑清理陪玩端本人可用，店长/老板保留，客服/未知角色不开放', () => {
+    expect(canUseLocalCleanup('COMPANION')).toBe(true);
+    expect(canUseLocalCleanup('ADMIN')).toBe(true);
+    expect(canUseLocalCleanup('OWNER')).toBe(true);
+    expect(canUseLocalCleanup(' companion ')).toBe(true);
+    expect(canUseLocalCleanup('CS')).toBe(false);
+    expect(canUseLocalCleanup('UNKNOWN')).toBe(false);
+    expect(canUseLocalCleanup('')).toBe(false);
+    expect(canUseLocalCleanup(null)).toBe(false);
+  });
+
   it('只有 COMPANION 开陪玩能力：休眠 / 截图 / 状态托盘', () => {
     expect(isCompanionRole('COMPANION')).toBe(true);
     expect(shouldEnableHibernate('COMPANION')).toBe(true);

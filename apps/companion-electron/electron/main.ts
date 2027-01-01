@@ -13,6 +13,7 @@ import { createTray, destroyTray, setTrayReloadHandler, updateTrayRole } from '.
 import { PAGE_BUSY_PROBE, decidePageReload } from './reload-policy';
 import {
   SHELL_BRAND,
+  canUseLocalCleanup,
   isCompanionRole,
   isStaffRole,
   normalizeShellRole,
@@ -2143,44 +2144,44 @@ function setupIPC(): void {
   // 设置中心 → 电脑清理：调用随客户端打包的 PowerShell 脚本。
   // 默认只扫描报告；确认后只做“隔离移动”，不直接删除。
   ipcMain.handle('cleanup:scan', async () => {
-    if (currentRole !== 'ADMIN' && currentRole !== 'OWNER') {
-      return { ok: false, error: '只有店长 / 老板可用' };
+    if (!canUseLocalCleanup(currentRole)) {
+      return { ok: false, error: '仅陪玩端、店长 / 老板可用' };
     }
     return await runCleanupScript(false);
   });
   ipcMain.handle('cleanup:quarantine', async () => {
-    if (currentRole !== 'ADMIN' && currentRole !== 'OWNER') {
-      return { ok: false, error: '只有店长 / 老板可用' };
+    if (!canUseLocalCleanup(currentRole)) {
+      return { ok: false, error: '仅陪玩端、店长 / 老板可用' };
     }
     return await runCleanupScript(true);
   });
   ipcMain.handle('cleanup:purge', async () => {
-    if (currentRole !== 'ADMIN' && currentRole !== 'OWNER') {
-      return { ok: false, error: '只有店长 / 老板可用' };
+    if (!canUseLocalCleanup(currentRole)) {
+      return { ok: false, error: '仅陪玩端、店长 / 老板可用' };
     }
     return await runCleanupScript('purge');
   });
   ipcMain.handle('cleanup:deepScan', async () => {
-    if (currentRole !== 'ADMIN' && currentRole !== 'OWNER') {
-      return { ok: false, error: '只有店长 / 老板可用' };
+    if (!canUseLocalCleanup(currentRole)) {
+      return { ok: false, error: '仅陪玩端、店长 / 老板可用' };
     }
     return await runDeepCleanupScript(false);
   });
   ipcMain.handle('cleanup:deepPurge', async () => {
-    if (currentRole !== 'ADMIN' && currentRole !== 'OWNER') {
-      return { ok: false, error: '只有店长 / 老板可用' };
+    if (!canUseLocalCleanup(currentRole)) {
+      return { ok: false, error: '仅陪玩端、店长 / 老板可用' };
     }
     return await runDeepCleanupScript(true);
   });
   ipcMain.handle('cleanup:mediaScan', async () => {
-    if (currentRole !== 'ADMIN' && currentRole !== 'OWNER') {
-      return { ok: false, error: '只有店长 / 老板可用' };
+    if (!canUseLocalCleanup(currentRole)) {
+      return { ok: false, error: '仅陪玩端、店长 / 老板可用' };
     }
     return await runMediaCleanupScript(false);
   });
   ipcMain.handle('cleanup:mediaMove', async () => {
-    if (currentRole !== 'ADMIN' && currentRole !== 'OWNER') {
-      return { ok: false, error: '只有店长 / 老板可用' };
+    if (!canUseLocalCleanup(currentRole)) {
+      return { ok: false, error: '仅陪玩端、店长 / 老板可用' };
     }
     return await runMediaCleanupScript(true);
   });
